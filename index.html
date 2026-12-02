@@ -4960,7 +4960,9 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     // haze: thicker near the ground, thinner high up
     const alt = Math.max(0, camera.position.y - W.ground(cx, cy).h);
     W.setFog(clamp(0.000055 / (1 + alt / 1500), 0.000006, 0.00006));
-    camera.near = clamp(alt * 0.02, 0.3, 50); camera.far = 600000; camera.updateProjectionMatrix();
+    // near plane must stay in front of the player's own vehicle (chase cam ~18 m behind the jet, nose 7 m ahead of its centre)
+    const pv = mode === 'car' ? carRoot.position : ppos, toPlayer = camera.position.distanceTo(pv);
+    camera.near = clamp(Math.min(alt * 0.02, (toPlayer - 9) * 0.5), 0.3, 50); camera.far = 600000; camera.updateProjectionMatrix();
     renderer.render(scene, camera);
     hud(dt, now / 1000); snd.update();
     if (Math.floor(now / 150) !== Math.floor((now - dt * 1000) / 150)) drawMini();
