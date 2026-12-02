@@ -3368,12 +3368,25 @@ const WORLD = (() => {
     uniform sampler2D map; uniform float hasMap; uniform vec3 fogColor; uniform vec3 hazeColor; uniform float fogDensity; uniform vec3 tint;
     uniform sampler2D map2; uniform float hasMap2; uniform vec4 uvT2; uniform float fade;
     uniform vec3 shiftA; uniform vec3 shiftB;
+    uniform sampler2D mapF; uniform float hasMapF; uniform vec4 uvTF; uniform vec3 shiftF;
     varying vec2 vUv; varying vec2 vUv0; varying float vDist;
+    // z14+ photos are filled with pure black where the survey stops over the sea:
+    // show the coarse (z13 or lower) photo there instead, or plain sea colour
+    // (a few strips of dark grey sea photo stick out too: replaced where the coarse photo is water)
+    vec3 unblack(vec3 c) {
+      float m = max(c.r, max(c.g, c.b)), sat = m - min(c.r, min(c.g, c.b));
+      if (m > 0.32 || (m > 0.09 && sat > 0.06)) return c;
+      vec3 f = hasMapF > 0.5 ? texture2D(mapF, vUv0 * uvTF.zw + uvTF.xy).rgb + shiftF : vec3(0.16, 0.29, 0.38);
+      float w = 1.0 - smoothstep(0.03, 0.09, m);
+      float water = smoothstep(0.01, 0.05, f.b - f.r) * smoothstep(0.0, 0.03, f.g - f.r);
+      w = max(w, water * (1.0 - smoothstep(0.03, 0.06, sat)) * (1.0 - smoothstep(0.26, 0.32, m)));
+      return mix(c, f, w);
+    }
     void main() {
       #include <logdepthbuf_fragment>
-      vec3 c = hasMap > 0.5 ? texture2D(map, vUv).rgb + shiftA : tint;
+      vec3 c = hasMap > 0.5 ? unblack(texture2D(map, vUv).rgb) + shiftA : tint;
       if (fade < 1.0) {
-        vec3 c2 = hasMap2 > 0.5 ? texture2D(map2, vUv0 * uvT2.zw + uvT2.xy).rgb + shiftB : tint;
+        vec3 c2 = hasMap2 > 0.5 ? unblack(texture2D(map2, vUv0 * uvT2.zw + uvT2.xy).rgb) + shiftB : tint;
         c = mix(c2, c, fade);
       }
       c = pow(max(c, 0.0), vec3(0.95)) * 1.04;
@@ -3424,6 +3437,7 @@ const WORLD = (() => {
       uniforms: { map: { value: null }, hasMap: { value: 0 }, uvT: { value: new THREE.Vector4(0, 0, 1, 1) }, tint: { value: new THREE.Color(0x6f7f62) },
         map2: { value: null }, hasMap2: { value: 0 }, uvT2: { value: new THREE.Vector4(0, 0, 1, 1) }, fade: { value: 1 },
         shiftA: { value: new THREE.Vector3() }, shiftB: { value: new THREE.Vector3() },
+        mapF: { value: null }, hasMapF: { value: 0 }, uvTF: { value: new THREE.Vector4(0, 0, 1, 1) }, shiftF: { value: new THREE.Vector3() },
         fogColor: fogU.fogColor, hazeColor: fogU.hazeColor, fogDensity: fogU.fogDensity, camW: fogU.camW },
     });
   }
@@ -3543,9 +3557,9 @@ const WORLD = (() => {
 
   // pick the photo for a drawn node: its own, else the nearest ancestor's cropped to fit
   function applyPhoto(n, prio) {
+    setFallback(n);
     const own = requestPhoto(n, prio);
     if (own && own.tex) { setMap(n, own.tex, Math.min(n.z, ZMAX), 0, 0, 1); return; }
-    if (own && own.tex === false) { setMap(n, null, 0, 0, 0, 1, n.hmax < 1 ? 0x2c4a63 : 0x6f7f62); return; }
     for (let d = 1; d <= n.z; d++) {
       const z = n.z - d, x = n.x >> d, y = n.y >> d, p = photos.get(z + '/' + x + '/' + y);
       if (p && p.tex) {
@@ -3555,7 +3569,23 @@ const WORLD = (() => {
         return;
       }
     }
-    setMap(n, null, 0, 0, 0, 1, 0x6f7f62);
+    // no photo of its own (open sea: the tile does not exist) and none above it yet
+    setMap(n, null, 0, 0, 0, 1, own && own.tex === false && n.hmax < 1 ? 0x2c4a63 : 0x6f7f62);
+  }
+  // coarse photo (z13 or lower, never black-filled) used under the black parts of z14+ photos
+  function setFallback(n) {
+    const u = n.mesh.material.uniforms;
+    if (n.z < 14) { u.hasMapF.value = 0; return; }
+    for (let z = 13; z >= 6; z--) {
+      const d = n.z - z, x = n.x >> d, y = n.y >> d, p = photos.get(z + '/' + x + '/' + y);
+      if (p && p.tex) {
+        p.used = frameNo;
+        const sc = 1 / (1 << d), sh = shiftFor(z);
+        u.mapF.value = p.tex; u.hasMapF.value = 1; u.uvTF.value.set((n.x - (x << d)) * sc, (n.y - (y << d)) * sc, sc, sc); u.shiftF.value.set(sh[0], sh[1], sh[2]);
+        return;
+      }
+    }
+    u.hasMapF.value = 0;
   }
   // show a texture on a node; when it replaces another one, cross-fade from the old one
   function setMap(n, tex, z, ox, oy, sc, tint) {
