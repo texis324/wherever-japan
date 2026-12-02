@@ -4545,14 +4545,18 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     input.throttle = ramp(input.throttle, thrT, 6, 10); input.brake = ramp(input.brake, brkT, 5, 10); input.handbrake = hb;
   }
   const rampJ = (v, target, up, down, dt) => { const r = Math.abs(target) > Math.abs(v) && Math.sign(target || 1) === Math.sign(v || target) ? up : down; return v + clamp(target - v, -r * dt, r * dt); };
+  let rollHold = 0;
   function jetInput(dt) {
     let tp = (keys.KeyS || keys.ArrowDown || touch.brk ? 1 : 0) - (keys.KeyW || keys.ArrowUp || touch.thr ? 1 : 0);
     let tr = (keys.KeyD || keys.ArrowRight || touch.right ? 1 : 0) - (keys.KeyA || keys.ArrowLeft || touch.left ? 1 : 0);
     const ty = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
-    ctl.pitch = rampJ(ctl.pitch, tp, 2.2, 5, dt); ctl.roll = rampJ(ctl.roll, tr, 4, 7, dt); ctl.yaw = rampJ(ctl.yaw, ty, 3, 5, dt);
+    // roll keys: a tap gives a gentle roll (about 1/5 stick), holding builds up to full stick after ~2.5 s
+    rollHold = tr ? rollHold + dt : 0;
+    tr *= 0.22 + 0.78 * clamp((rollHold - 0.8) / 1.7, 0, 1);
+    ctl.pitch = rampJ(ctl.pitch, tp, 2.2, 5, dt); ctl.roll = rampJ(ctl.roll, tr, 1.2, 5, dt); ctl.yaw = rampJ(ctl.yaw, ty, 3, 5, dt);
     let up = keys.KeyX || touch.tup, dn = keys.KeyZ || touch.tdn;
     const pad = readPad();
-    if (pad) { if (pad.stickY || pad.steer) { ctl.pitch = pad.stickY; ctl.roll = pad.steer; } if (pad.thr > 0.1) up = true; if (pad.brk > 0.1) dn = true; }
+    if (pad) { if (pad.stickY || pad.steer) { ctl.pitch = pad.stickY; ctl.roll = pad.steer * (0.35 + 0.65 * pad.steer * pad.steer); } if (pad.thr > 0.1) up = true; if (pad.brk > 0.1) dn = true; }
     if (up) lever = Math.min(abArmed ? 1 : 0.8, lever + dt * 0.45);
     if (dn) { lever = Math.max(0, lever - dt * 0.45); if (lever < 0.8) abArmed = false; }
     if (touch.tup && lever >= 0.799 && !touch.abHold) { touch.abT = (touch.abT || 0) + dt; if (touch.abT > 0.8) abArmed = true; } else touch.abT = 0;
