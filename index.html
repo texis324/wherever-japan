@@ -1,8 +1,8 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body><title>どこまでも日本</title>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"></head><body><title>どこまでも日本</title>
 <style>
 :root { --bg: #0d1117; --fg: #eef2f6; --dim: #9aa6b2; --acc: #ffb648; --panel: rgba(12,16,22,.78); }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #0d1117; color: var(--fg); font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; }
+html, body { margin: 0; height: 100%; background: #0d1117; color: var(--fg); font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .hud { position: fixed; pointer-events: none; text-shadow: 0 1px 3px #000a; }
 #speed { right: 18px; bottom: 16px; text-align: right; }
@@ -20,12 +20,12 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #credit a { color: #e6ebf0; }
 #mini { position: fixed; right: 14px; top: 12px; width: 170px; height: 170px; border-radius: 50%; border: 2px solid #fff8; background: #dfe6e0; overflow: hidden; cursor: pointer; z-index: 4; }
 #mini canvas { width: 100%; height: 100%; display: block; }
-.btn { pointer-events: auto; background: rgba(20,26,34,.85); color: var(--fg); border: 1px solid #ffffff30; border-radius: 8px; padding: 7px 12px; font-size: 14px; cursor: pointer; }
+.btn { touch-action: manipulation; pointer-events: auto; background: rgba(20,26,34,.85); color: var(--fg); border: 1px solid #ffffff30; border-radius: 8px; padding: 7px 12px; font-size: 14px; cursor: pointer; }
 .btn:hover { border-color: var(--acc); }
 #topbar { position: fixed; left: 14px; bottom: 26px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 5; }
 #menu, #mapView, #help { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(6,9,13,.72); }
 #menu[hidden], #mapView[hidden], #help[hidden], [hidden] { display: none !important; }
-.card { background: #141a22; border: 1px solid #ffffff1f; border-radius: 14px; padding: 20px 22px; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+.card { touch-action: pan-y; background: #141a22; border: 1px solid #ffffff1f; border-radius: 14px; padding: 20px 22px; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
 .card h1 { margin: 0 0 4px; font-size: 24px; }
 .card p { margin: 6px 0; color: var(--dim); font-size: 14px; line-height: 1.55; }
 .card h2 { font-size: 14px; margin: 16px 0 8px; color: var(--acc); font-weight: 600; }
@@ -3726,6 +3726,11 @@ if (typeof module !== 'undefined') module.exports = WORLD;
 // road, loose ground off it, bridges laid straight from abutment to abutment (no dive into the river).
 const ROADS = (() => {
   const W = WORLD, Z = 16, CELL = 16;
+  // the ground beside a road is cut / filled to the road's height over this many metres (cut banks
+  // and embankments), so hill slopes do not poke through the road between terrain mesh points
+  // flat shoulder first (wide enough that a terrain mesh triangle reaching over the road edge stays level),
+  // then the slope back to the natural ground
+  const FLAT = 4, BLEND = 11;
   let THREE = null, group = null, mat = null;
   const tiles = new Map();      // 'x/y' -> { state: 'loading'|'ready'|'empty', segs, mesh, cells, used }
   const grid = new Map();       // 'cx,cy' -> [seg]
@@ -3856,7 +3861,7 @@ const ROADS = (() => {
       for (let i = 0; i < N - 1; i++) {
         const sg = { ax: pts[i][0], ay: pts[i][1], bx: pts[i + 1][0], by: pts[i + 1][1], ha: h[i], hb: h[i + 1], w, bridge, tunnel };
         segs.push(sg);
-        const r = w / 2 + 1.5;
+        const r = w / 2 + BLEND;
         const cx0 = Math.floor((Math.min(sg.ax, sg.bx) - r) / CELL), cx1 = Math.floor((Math.max(sg.ax, sg.bx) + r) / CELL);
         const cy0 = Math.floor((Math.min(sg.ay, sg.by) - r) / CELL), cy1 = Math.floor((Math.max(sg.ay, sg.by) + r) / CELL);
         for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
@@ -3942,9 +3947,9 @@ const ROADS = (() => {
     return true;
   }
   // road under a point: { on (0..1 share of road surface), h (road surface height), w, bridge, tunnel }
-  const S = { on: 0, h: 0, w: 0, bridge: false, tunnel: false, d: 1e9 };
+  const S = { on: 0, h: 0, w: 0, bridge: false, tunnel: false, d: 1e9, blend: 0 };
   function at(X, Y) {
-    S.on = 0; S.d = 1e9; S.bridge = S.tunnel = false;
+    S.on = 0; S.blend = 0; S.d = 1e9; S.bridge = S.tunnel = false;
     const a = grid.get(Math.floor(X / CELL) + ',' + Math.floor(Y / CELL));
     if (!a) return S;
     let best = null, bd = 1e9, bt = 0;
@@ -3956,19 +3961,26 @@ const ROADS = (() => {
       const d = Math.sqrt(dx * dx + dy * dy) - s.w / 2 - (s.bridge ? 0.5 : 0);
       if (d < bd - (s.bridge ? 3 : 0)) { bd = d; best = s; bt = t; }
     }
-    if (!best || bd > 1.5) return S;
+    if (!best || bd > BLEND) return S;
     S.d = bd; S.w = best.w; S.bridge = best.bridge; S.tunnel = best.tunnel;
     S.h = best.ha + (best.hb - best.ha) * bt;
-    S.on = bd <= 0 ? 1 : 1 - bd / 1.5;
+    S.on = bd <= 0 ? 1 : Math.max(0, 1 - bd / 1.5);
+    S.blend = bd <= FLAT ? 1 : 1 - (bd - FLAT) / (BLEND - FLAT);
     return S;
   }
   // ground height with roads laid in (what the car drives on and the near terrain mesh follows)
   function height(X, Y) {
     const g = W.ground(X, Y), r = at(X, Y);
-    if (r.on <= 0) return g.h;
-    if (r.bridge || r.tunnel) return r.on >= 1 ? r.h : g.h + (r.h - g.h) * r.on;
-    const k = r.on * r.on * (3 - 2 * r.on);
+    if (r.blend <= 0) return g.h;
+    if (r.bridge || r.tunnel) return r.on <= 0 ? g.h : r.on >= 1 ? r.h : g.h + (r.h - g.h) * r.on;
+    const k = r.blend * r.blend * (3 - 2 * r.blend);
     return g.h + (r.h - g.h) * k;
+  }
+  // the terrain mesh: like height(), but sunk a little under the road and its shoulders so the road
+  // ribbon always wins the depth test (no slope triangles showing through)
+  function meshHeight(X, Y) {
+    const h = height(X, Y);
+    return S.blend > 0 && !S.bridge && !S.tunnel ? h - 0.25 * Math.min(1, S.blend * 1.5) : h;
   }
   // nearest road point within maxR (metres) of (X, Y): { X, Y, dir (rad, math angle), w } or null
   function nearest(X, Y, maxR, prefDir) {
@@ -3990,7 +4002,7 @@ const ROADS = (() => {
   }
   function clear() { for (const t of [...tiles.values()]) drop(t); grid.clear(); }
 
-  return { init, update, readyAt, readyAround, at, height, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
+  return { init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
 })();
 if (typeof module !== 'undefined') module.exports = ROADS;
 
@@ -4331,7 +4343,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
   W.init(THREE, scene);
   ROADS.init(THREE, scene, W.fogU);
   BLDG.init(THREE, scene, W.fogU);
-  W.heightHook = ROADS.height;
+  W.heightHook = ROADS.meshHeight;
   W.aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   function resize() {
@@ -4581,14 +4593,32 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     mk('▶', 'right', 'left:100px;bottom:70px;width:76px;height:76px');
     mk(jetM ? '▼' : 'ブレーキ', 'brk', 'right:110px;bottom:120px;width:84px;height:84px;font-size:15px');
     mk(jetM ? '▲' : 'アクセル', 'thr', 'right:14px;bottom:120px;width:84px;height:104px;font-size:15px');
+    // camera button (same as C): chase -> cockpit/driver's eye -> far chase
+    const cb = document.createElement('div'); cb.className = 'tb'; cb.textContent = '🎥 視点'; cb.style.cssText = 'left:14px;top:96px;width:84px;height:46px;font-size:15px';
+    cb.addEventListener('pointerdown', (e) => { e.preventDefault(); onKey('KeyC'); cb.classList.add('on'); setTimeout(() => cb.classList.remove('on'), 150); });
+    el.appendChild(cb);
     if (jetM) { mk('出力+', 'tup', 'right:14px;bottom:236px;width:84px;height:56px;font-size:15px'); mk('出力−', 'tdn', 'right:110px;bottom:236px;width:84px;height:56px;font-size:15px'); }
   }
   // drag to look around
   const look = { yaw: 0, pitch: 0, drag: false, lx: 0, ly: 0, released: 0, zoom: 1 };
-  canvas.addEventListener('pointerdown', (e) => { look.drag = true; look.lx = e.clientX; look.ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
-  const endDrag = () => { if (look.drag) look.released = performance.now(); look.drag = false; };
+  // phones: never zoom the page itself (double-tap on the buttons, pinch outside the canvas)
+  for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => { const t = Date.now(); if (t - lastTouchEnd < 350 && e.target.closest && e.target.closest('#touch, #view')) e.preventDefault(); lastTouchEnd = t; }, { passive: false });
+  // two fingers: pinch to zoom the camera in / out (same range as the mouse wheel)
+  const lp = new Map(); let pinch0 = 0, zoom0 = 1;
+  const pdist = () => { const [a, b] = [...lp.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  canvas.addEventListener('pointerdown', (e) => {
+    lp.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.setPointerCapture(e.pointerId);
+    if (lp.size === 2) { pinch0 = pdist(); zoom0 = look.zoom; look.drag = false; return; }
+    look.drag = lp.size === 1; look.lx = e.clientX; look.ly = e.clientY;
+  });
+  const endDrag = (e) => { lp.delete(e.pointerId); if (lp.size < 2) pinch0 = 0; if (look.drag) look.released = performance.now(); look.drag = false; };
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
-  canvas.addEventListener('pointermove', (e) => { if (!look.drag) return; look.yaw -= (e.clientX - look.lx) * 0.006; look.pitch = clamp(look.pitch + (e.clientY - look.ly) * 0.004, -0.6, 1.2); look.lx = e.clientX; look.ly = e.clientY; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (lp.has(e.pointerId)) lp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch0 && lp.size === 2) { look.zoom = clamp(zoom0 * pinch0 / pdist(), 0.4, 6); return; }
+    if (!look.drag) return; look.yaw -= (e.clientX - look.lx) * 0.006; look.pitch = clamp(look.pitch + (e.clientY - look.ly) * 0.004, -0.6, 1.2); look.lx = e.clientX; look.ly = e.clientY; });
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); look.zoom = clamp(look.zoom * Math.exp(e.deltaY * 0.0012), 0.4, 6); }, { passive: false });
 
   // ------------------------------------------------------------------ spawning / switching
