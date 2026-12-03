@@ -3827,6 +3827,11 @@ const ROADS = (() => {
     return t;
   }
 
+  const MED = [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6], [4.2, 4.2], [-4.2, 4.2], [4.2, -4.2], [-4.2, -4.2]], medBuf = new Float64Array(9);
+  function groundSmooth(X, Y) {
+    for (let i = 0; i < 9; i++) medBuf[i] = W.ground(X + MED[i][0], Y + MED[i][1]).h;
+    medBuf.sort(); return medBuf[4];
+  }
   // turn the GeoJSON into segments with a smoothed elevation profile (needs the DEM under the tile)
   function build(t) {
     const segs = [], cells = new Set();
@@ -3848,14 +3853,27 @@ const ROADS = (() => {
         pts.push([X, Y]);
       }
       if (pts.length < 2) continue;
-      // elevation: DEM along the line, smoothed over about +-12 m (ends kept as-is so joints meet);
+      // elevation: the DEM seen through a small median stencil (drops ditches, walls, embankment edges;
+      // the same point always gets the same value, so roads meeting at a junction agree), then smoothed
+      // along the line (3 box passes of +-16 m, about a 30 m bell).
+      // GSI splits roads at every junction, so a feature is often only a few tens of metres long.
       // bridges / tunnels: straight between their two ends
-      let h = pts.map((q) => W.ground(q[0], q[1]).h);
+      let h = pts.map((q) => groundSmooth(q[0], q[1]));
       const N = h.length;
       if (bridge || tunnel) { const a = h[0], b = h[N - 1]; h = h.map((_, i) => a + (b - a) * i / (N - 1)); }
-      else if (N > 4) {
-        const s = h.slice();
-        for (let it = 0; it < 2; it++) for (let i = 1; i < N - 1; i++) { let acc = 0, c = 0; for (let k = -3; k <= 3; k++) { const j = i + k; if (j >= 0 && j < N) { acc += s[j]; c++; } } h[i] = acc / c; }
+      else if (N > 1) {
+        // pad both ends with samples straight on beyond them, so the smoothing sees the same ground as
+        // the road that continues there and the grade carries on smoothly through the junction
+        const P = 12, ext = (i0, i1) => { const dx = pts[i0][0] - pts[i1][0], dy = pts[i0][1] - pts[i1][1], L = Math.hypot(dx, dy) || 1, r = []; for (let k = 1; k <= P; k++) r.push(groundSmooth(pts[i0][0] + dx / L * 4 * k, pts[i0][1] + dy / L * 4 * k)); return r; };
+        const pre = ext(0, 1).reverse(), post = ext(N - 1, N - 2);
+        let x = pre.concat(h, post);
+        for (let it = 0; it < 3; it++) { const s = x.slice(); for (let i = 0; i < x.length; i++) { let acc = 0, c = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < s.length) { acc += s[j]; c++; } } x[i] = acc / c; } }
+        const sm = x.slice(P, P + N);
+        // ends must meet the neighbours exactly: both sides end on the same smoothed-field value, so
+        // shift each end onto it and fade the shift out over 40 m
+        const e0 = h[0] - sm[0], e1 = h[N - 1] - sm[N - 1], len = (N - 1) * 4 || 1;
+        for (let i = 0; i < N; i++) { const d0 = i * 4, d1 = (N - 1 - i) * 4, w0 = Math.max(0, 1 - d0 / Math.min(40, len)), w1 = Math.max(0, 1 - d1 / Math.min(40, len)); sm[i] += e0 * w0 * w0 * (3 - 2 * w0) + e1 * w1 * w1 * (3 - 2 * w1); }
+        h = sm;
       }
       // physics segments + spatial index
       for (let i = 0; i < N - 1; i++) {
@@ -4002,7 +4020,7 @@ const ROADS = (() => {
   }
   function clear() { for (const t of [...tiles.values()]) drop(t); grid.clear(); }
 
-  return { init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
+  return { debugSegs: () => [...tiles.values()].flatMap((t) => t.segs || []), init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
 })();
 if (typeof module !== 'undefined') module.exports = ROADS;
 
