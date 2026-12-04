@@ -75,7 +75,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 
 <div id="mapView" hidden>
   <canvas id="mapCanvas"></canvas>
-  <div id="mapTop"><span>地図をクリック（タップ）した場所へワープ（世界どこでも）</span><input id="mapSearch" placeholder="地名・駅名で探す（世界も）"><button class="btn" id="mapFind">探す</button><button class="btn" id="mapClose">閉じる（M）</button></div>
+  <div id="mapTop"><span>地図をクリック（タップ）した場所へワープ（世界どこでも）</span><input id="mapSearch" placeholder="地名・駅名で探す（世界も）"><button class="btn" id="mapFind">探す</button><button class="btn" id="mapOut" title="ズームアウト">－</button><button class="btn" id="mapIn" title="ズームイン">＋</button><button class="btn" id="mapClose">閉じる（M）</button></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -5087,7 +5087,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
       const [lat, lon] = playerLatLon(), p = llToPx(lat, lon);
       mvc.fillStyle = '#ff5a1f'; mvc.strokeStyle = '#fff'; mvc.lineWidth = 3; mvc.beginPath(); mvc.arc(p[0], p[1], 8, 0, 7); mvc.stroke(); mvc.fill();
     }
-    mvc.fillStyle = '#000a'; mvc.fillRect(0, h - 30, 250, 30); mvc.fillStyle = '#fff'; mvc.font = '12px system-ui'; mvc.fillText('出典: 国土地理院（淡色地図）', 10, h - 11);
+    mvc.fillStyle = '#000a'; mvc.fillRect(0, h - 30, 330, 30); mvc.fillStyle = '#fff'; mvc.font = '12px system-ui'; mvc.fillText('出典: 国土地理院（淡色地図）/ Esri, HERE, Garmin, © OpenStreetMap', 10, h - 11);
   }
   const mercY = (lat) => { const s = Math.sin(lat * D2R); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
   function llToPx(lat, lon) {
@@ -5118,6 +5118,10 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     if (!mv.moved && was === 1) { const [lat, lon] = pxToLL(e.clientX, e.clientY); warpTo(lat, lon); }
   });
   mcv.addEventListener('wheel', (e) => { e.preventDefault(); const k = -e.deltaY * 0.002; const before = pxToLL(e.clientX, e.clientY); mv.z = clamp(mv.z + k, 2, 16); const after = pxToLL(e.clientX, e.clientY); mv.lat += before[0] - after[0]; mv.lon += before[1] - after[1]; drawBig(); }, { passive: false });
+  // zoom buttons (every device), and a lost finger must not leave a stuck pinch
+  $('mapOut').onclick = () => { mv.z = clamp(Math.round(mv.z) - 1, 2, 16); drawBig(); };
+  $('mapIn').onclick = () => { mv.z = clamp(Math.round(mv.z) + 1, 2, 16); drawBig(); };
+  mcv.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); mv.pinch = 0; });
   setInterval(drawBig, 500);
   $('mapClose').onclick = () => toggleMap(false);
   $('bMap').onclick = () => toggleMap(true);
