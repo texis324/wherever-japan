@@ -56,7 +56,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 <div id="menu">
   <div class="card">
     <h1>どこまでも日本</h1>
-    <p>国土地理院の標高と航空写真を、走っている場所のまわりだけその場で読み込みます。地図の端はありません。車でも飛行機でも、日本じゅうどこへでも。</p>
+    <p>国土地理院の標高と航空写真を、走っている場所のまわりだけその場で読み込みます。地図の端はありません。車でも飛行機でも、日本じゅうどこへでも。日本の外（アルプスなど）は、世界の標高・航空写真と OpenStreetMap の道路で走れます。</p>
     <h2>スタート地点</h2>
     <div class="chips" id="places"></div>
     <h2>乗りもの</h2>
@@ -75,7 +75,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 
 <div id="mapView" hidden>
   <canvas id="mapCanvas"></canvas>
-  <div id="mapTop"><span>地図をクリック（タップ）した場所へワープ</span><input id="mapSearch" placeholder="地名・駅名で探す"><button class="btn" id="mapFind">探す</button><button class="btn" id="mapClose">閉じる（M）</button></div>
+  <div id="mapTop"><span>地図をクリック（タップ）した場所へワープ（世界どこでも）</span><input id="mapSearch" placeholder="地名・駅名で探す（世界も）"><button class="btn" id="mapFind">探す</button><button class="btn" id="mapClose">閉じる（M）</button></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -3201,18 +3201,39 @@ const WORLD = (() => {
   const tsz = (z) => 2 * HALF / (1 << z);          // tile edge in mercator metres
 
   let lat0 = 34.455, lon0 = 136.725, K = Math.cos(lat0 * PI / 180), MX0 = lonToMx(lon0), MY0 = latToMy(lat0);
-  function setOrigin(lat, lon) { lat0 = lat; lon0 = lon; K = Math.cos(lat * PI / 180); MX0 = lonToMx(lon); MY0 = latToMy(lat); }
+  // Japan: GSI tiles. Anywhere else: AWS terrain tiles (terrarium) + Esri World Imagery, roads and
+  // buildings from OpenStreetMap (omt.js). Chosen by where the session origin is (each warp resets it).
+  function inJapan(lat, lon) {
+    if (lat < 24 || lat > 45.7 || lon < 122.8 || lon > 146.2) return false;
+    if (lat > 41.4 && lon < 139.3) return false;                 // Primorye
+    if (lon < 129.8) return lat < 28.8 || (lat > 33.0 && lat < 34.8 && lon > 128.9);   // Ryukyu / Tsushima, not Korea
+    return true;
+  }
+  let region = 'jp';
+  function setOrigin(lat, lon) {
+    lat0 = lat; lon0 = lon; K = Math.cos(lat * PI / 180); MX0 = lonToMx(lon); MY0 = latToMy(lat);
+    const r = inJapan(lat, lon) ? 'jp' : 'world';
+    if (r !== region) {
+      region = r;
+      dem.clear(); demUse.clear(); failed.clear();
+      for (const p of photos.values()) if (p.tex) p.tex.dispose();
+      photos.clear(); queue.clear();
+    }
+  }
   const fromLatLon = (lat, lon) => [(lonToMx(lon) - MX0) * K, (latToMy(lat) - MY0) * K];
   const toLatLon = (X, Y) => [myToLat(MY0 + Y / K), mxToLon(MX0 + X / K)];
   const toMerc = (X, Y) => [MX0 + X / K, MY0 + Y / K];
 
   // ------------------------------------------------------------------ tile sources
   const BASE = 'https://cyberjapandata.gsi.go.jp/xyz/';
+  const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/', TERR = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
+  const tileLL = (z, x, y) => { const n = 1 << z; return [Math.atan(Math.sinh(PI * (1 - 2 * (y + 0.5) / n))) * 180 / PI, (x + 0.5) / n * 360 - 180]; };
   const SRC = {
-    photo: (z, x, y) => BASE + 'seamlessphoto/' + z + '/' + x + '/' + y + '.jpg',
-    dem: (z, x, y) => BASE + 'dem_png/' + z + '/' + x + '/' + y + '.png',
-    dem5a: (z, x, y) => BASE + 'dem5a_png/' + z + '/' + x + '/' + y + '.png',
-    map: (z, x, y) => BASE + 'pale/' + z + '/' + x + '/' + y + '.png',
+    photo: (z, x, y) => (region === 'jp' ? BASE + 'seamlessphoto/' + z + '/' + x + '/' + y + '.jpg' : ESRI + 'World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x),
+    dem: (z, x, y) => (region === 'jp' ? BASE + 'dem_png/' + z + '/' + x + '/' + y + '.png' : TERR + z + '/' + x + '/' + y + '.png'),
+    dem5a: (z, x, y) => (region === 'jp' ? BASE + 'dem5a_png/' + z + '/' + x + '/' + y + '.png' : TERR + z + '/' + x + '/' + y + '.png'),
+    // big map / minimap: GSI's pale map over Japan, Esri's topographic map elsewhere (and when zoomed far out)
+    map: (z, x, y) => { const [la, lo] = tileLL(z, x, y); return z >= 5 && inJapan(la, lo) ? BASE + 'pale/' + z + '/' + x + '/' + y + '.png' : ESRI + 'World_Topo_Map/MapServer/tile/' + z + '/' + y + '/' + x; },
   };
   const stats = { ok: 0, fail: 0, missing: 0, inflight: 0, queued: 0, bytes: 0 };
 
@@ -3259,12 +3280,17 @@ const WORLD = (() => {
   }
   function decode(blob, kind) {
     return bitmap(blob).then((bm) => {
-      if (kind !== 'dem') return bm;
+      if (kind !== 'dem' && kind !== 'demT') return bm;
       if (!cvs) { cvs = document.createElement('canvas'); cvs.width = cvs.height = 256; cx = cvs.getContext('2d', { willReadFrequently: true }); }
       cx.clearRect(0, 0, 256, 256); cx.drawImage(bm, 0, 0);
       if (bm.close) bm.close();
       const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
       // GSI PNG elevation: x = R*65536 + G*256 + B; x < 2^23 -> x*0.01 m, 2^23 = no data, else (x-2^24)*0.01
+      // terrarium (AWS): h = R*256 + G + B/256 - 32768; at or below sea level counts as sea (no data)
+      if (kind === 'demT') {
+        for (let i = 0, p = 0; i < 65536; i++, p += 4) { const v = d[p] * 256 + d[p + 1] + d[p + 2] / 256 - 32768; h[i] = d[p + 3] === 0 || v <= 0 ? NaN : v; }
+        return h;
+      }
       for (let i = 0, p = 0; i < 65536; i++, p += 4) {
         const v = d[p] * 65536 + d[p + 1] * 256 + d[p + 2];
         h[i] = d[p + 3] === 0 || v === 8388608 ? NaN : v < 8388608 ? v * 0.01 : (v - 16777216) * 0.01;
@@ -3281,7 +3307,7 @@ const WORLD = (() => {
   function requestDem(L, z, x, y, prio) {
     const k = demKey(L, z, x, y);
     if (dem.has(k)) { demUse.set(k, frameNo); return true; }
-    want(k, (L === 'a' ? SRC.dem5a : SRC.dem)(z, x, y), 'dem', prio, (v) => { if (v !== undefined) { dem.set(k, v); demUse.set(k, frameNo); } else failed.set(k, performance.now()); });
+    want(k, (L === 'a' ? SRC.dem5a : SRC.dem)(z, x, y), region === 'jp' ? 'dem' : 'demT', prio, (v) => { if (v !== undefined) { dem.set(k, v); demUse.set(k, frameNo); } else failed.set(k, performance.now()); });
     return false;
   }
   const failed = new Map();   // key -> time of a network failure (retry after a while)
@@ -3398,7 +3424,7 @@ const WORLD = (() => {
   // learned colour shifts (added to the coarse mosaics to match z14+), start from a typical value
   const SHIFT = { mid: [0.04, -0.02, -0.08], low: [0.12, 0.1, 0.17] };
   const ZERO3 = [0, 0, 0];
-  const shiftFor = (z) => (z >= 14 ? ZERO3 : z >= 9 ? SHIFT.mid : SHIFT.low);
+  const shiftFor = (z) => (region !== 'jp' || z >= 14 ? ZERO3 : z >= 9 ? SHIFT.mid : SHIFT.low);
   let mcv = null, mcx = null;
   // mean colour (0..1) of an image or a sub-rectangle of it
   function meanOf(img, sx, sy, sw, sh) {
@@ -3412,7 +3438,7 @@ const WORLD = (() => {
   }
   // a z14 tile arrived: compare with the same patch of its coarse ancestors and nudge the shifts
   function learnShift(z, x, y, img) {
-    if (z !== 14) return;
+    if (z !== 14 || region !== 'jp') return;
     const m14 = meanOf(img, 0, 0, 256, 256);
     if (!m14) return;
     for (const [az, key] of [[13, 'mid'], [8, 'low']]) {
@@ -3710,9 +3736,14 @@ const WORLD = (() => {
     const u = n.mesh.material.uniforms, p = photos.get(n.k);
     return { k: n.k, hasMap: u.hasMap.value, uvT: u.uvT.value.toArray(), own: p ? (p.tex ? 'tex' : p.tex === false ? 'none' : 'pending') : 'absent', split: wantSplit(n) };
   }
+  function debugNodes() {
+    return drawn.map((n) => { const N = Math.round(Math.sqrt(n.H.length)) - 1, c = n.H[(N >> 1) * (N + 1) + (N >> 1)], g = ground(n.X0 + n.S / 2, n.Y0 + n.S / 2);
+      return { k: n.k, z: n.z, hmin: n.hmin | 0, hmax: n.hmax | 0, c: c | 0, g: g.h | 0, q: g.q, X0: n.X0 | 0, Y0: n.Y0 | 0, S: n.S | 0 }; });
+  }
   return {
-    debugAt,
+    debugAt, debugNodes,
     setOrigin, fromLatLon, toLatLon, toMerc, tsz, lonToMx, latToMy, mxToLon, myToLat, HALF, RE,
+    inJapan, get region() { return region; },
     init, update, ground, needGround, setRenderOrigin, origin, clear, setFog, stats, info, SRC, invalidate, fogU,
     set heightHook(f) { heightHook = f; },
     set maxConcurrent(v) { MAXC = v; }, set aniso(v) { maxAniso = v; }, set split(v) { SPLIT = v; }, get split() { return SPLIT; },
@@ -3820,6 +3851,11 @@ const ROADS = (() => {
     if (t) { t.used = performance.now(); return t; }
     t = { k, x, y, state: 'loading', used: performance.now(), raw: null };
     tiles.set(k, t);
+    if (W.region !== 'jp') {
+      // outside Japan: OpenStreetMap roads (omt.js), already in the same feature shape
+      OMT.roads(x, y).then((f) => { t.raw = f; t.state = 'data'; }).catch(() => { t.raw = []; t.state = 'data'; t.failed = true; });
+      return t;
+    }
     fetch('https://cyberjapandata.gsi.go.jp/xyz/experimental_rdcl/' + Z + '/' + x + '/' + y + '.geojson').then((r) => (r.ok ? r.json() : null)).then((j) => {
       t.raw = j && j.features ? j.features : [];
       t.state = 'data';
@@ -3828,9 +3864,12 @@ const ROADS = (() => {
   }
 
   const MED = [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6], [4.2, 4.2], [-4.2, 4.2], [4.2, -4.2], [-4.2, -4.2]], medBuf = new Float64Array(9);
+  // (samples where no elevation tile is loaded yet are left out; NaN if none is loaded)
   function groundSmooth(X, Y) {
-    for (let i = 0; i < 9; i++) medBuf[i] = W.ground(X + MED[i][0], Y + MED[i][1]).h;
-    medBuf.sort(); return medBuf[4];
+    let n = 0;
+    for (let i = 0; i < 9; i++) { const g = W.ground(X + MED[i][0], Y + MED[i][1]); if (g.q > 0) medBuf[n++] = g.h; }
+    if (!n) return NaN;
+    const a = medBuf.subarray(0, n).sort(); return a[n >> 1];
   }
   // turn the GeoJSON into segments with a smoothed elevation profile (needs the DEM under the tile)
   function build(t) {
@@ -3860,11 +3899,16 @@ const ROADS = (() => {
       // bridges / tunnels: straight between their two ends
       let h = pts.map((q) => groundSmooth(q[0], q[1]));
       const N = h.length;
+      { // fill points with no elevation from their neighbours (or plain ground)
+        let last = NaN; for (let i = 0; i < N; i++) { if (h[i] === h[i]) last = h[i]; else if (last === last) h[i] = last; }
+        last = NaN; for (let i = N - 1; i >= 0; i--) { if (h[i] === h[i]) last = h[i]; else if (last === last) h[i] = last; }
+        for (let i = 0; i < N; i++) if (h[i] !== h[i]) h[i] = W.ground(pts[i][0], pts[i][1]).h;
+      }
       if (bridge || tunnel) { const a = h[0], b = h[N - 1]; h = h.map((_, i) => a + (b - a) * i / (N - 1)); }
       else if (N > 1) {
         // pad both ends with samples straight on beyond them, so the smoothing sees the same ground as
         // the road that continues there and the grade carries on smoothly through the junction
-        const P = 12, ext = (i0, i1) => { const dx = pts[i0][0] - pts[i1][0], dy = pts[i0][1] - pts[i1][1], L = Math.hypot(dx, dy) || 1, r = []; for (let k = 1; k <= P; k++) r.push(groundSmooth(pts[i0][0] + dx / L * 4 * k, pts[i0][1] + dy / L * 4 * k)); return r; };
+        const P = 12, ext = (i0, i1) => { const dx = pts[i0][0] - pts[i1][0], dy = pts[i0][1] - pts[i1][1], L = Math.hypot(dx, dy) || 1, r = []; let prev = h[i0]; for (let k = 1; k <= P; k++) { const v = groundSmooth(pts[i0][0] + dx / L * 4 * k, pts[i0][1] + dy / L * 4 * k); prev = v === v ? v : prev; r.push(prev); } return r; };
         const pre = ext(0, 1).reverse(), post = ext(N - 1, N - 2);
         let x = pre.concat(h, post);
         for (let it = 0; it < 3; it++) { const s = x.slice(); for (let i = 0; i < x.length; i++) { let acc = 0, c = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < s.length) { acc += s[j]; c++; } } x[i] = acc / c; } }
@@ -4020,7 +4064,7 @@ const ROADS = (() => {
   }
   function clear() { for (const t of [...tiles.values()]) drop(t); grid.clear(); }
 
-  return { debugSegs: () => [...tiles.values()].flatMap((t) => t.segs || []), init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
+  return { debugSegs: () => [...tiles.values()].flatMap((t) => t.segs || []), debugTiles: () => [...tiles.values()].map((t) => ({ k: t.k, st: t.state, n: t.segs ? t.segs.length : -1, mesh: !!t.mesh, vis: t.mesh ? t.mesh.visible : null, X0: t.X0 | 0, Y0: t.Y0 | 0, pos: t.mesh ? [t.mesh.position.x | 0, t.mesh.position.y | 0, t.mesh.position.z | 0] : null, bs: t.mesh ? [t.mesh.geometry.boundingSphere.center.y | 0, t.mesh.geometry.boundingSphere.radius | 0] : null })), init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
 })();
 if (typeof module !== 'undefined') module.exports = ROADS;
 
@@ -4102,6 +4146,90 @@ const MVT = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = MVT;
 
+// Worldwide roads and buildings outside Japan: OpenStreetMap data as OpenMapTiles vector tiles from
+// OpenFreeMap (free, no key, CORS). Tiles exist up to z14 (~1.6-2.4 km); ROADS / BLDG keep their z16
+// grid and cut each z16 piece out of the z14 tile that holds it.
+const OMT = (() => {
+  const Z = 14;
+  let tmpl = null, tmplP = null;
+  const cache = new Map();   // 'x/y' -> Promise<{ transportation, building }>
+  function template() {
+    if (tmpl) return Promise.resolve(tmpl);
+    if (!tmplP) tmplP = fetch('https://tiles.openfreemap.org/planet').then((r) => r.json()).then((j) => (tmpl = j.tiles[0]))
+      .catch(() => { tmplP = null; return (tmpl = 'https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf'); });
+    return tmplP;
+  }
+  function get(x, y) {
+    const k = x + '/' + y;
+    let p = cache.get(k);
+    if (p) { cache.delete(k); cache.set(k, p); return p; }
+    p = template().then((t) => fetch(t.replace('{z}', Z).replace('{x}', x).replace('{y}', y)))
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => (b ? MVT.decode(new Uint8Array(b), new Set(['transportation', 'building'])) : {}))
+      .catch(() => { cache.delete(k); return {}; });
+    cache.set(k, p);
+    if (cache.size > 40) cache.delete(cache.keys().next().value);
+    return p;
+  }
+  // tile pixel (z14 tile x/y, extent units) -> [lon, lat]
+  function lonlat(x, y, px, py, ext) {
+    const n = 1 << Z, fx = (x + px / ext) / n, fy = (y + py / ext) / n;
+    return [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI];
+  }
+  // road width (m) per OpenMapTiles class; classes not listed are not driven on
+  const WIDTH = { motorway: 11, trunk: 9, primary: 8, secondary: 7, tertiary: 6, minor: 5, service: 3.6, track: 3, raceway: 10, busway: 6 };
+  // clip one polyline to the box, returning the pieces inside
+  function clip(line, x0, y0, x1, y1) {
+    const out = []; let cur = null;
+    for (let i = 0; i < line.length - 1; i++) {
+      let [ax, ay] = line[i], [bx, by] = line[i + 1];
+      let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay; let ok = true;
+      for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
+        if (p === 0) { if (q < 0) { ok = false; break; } continue; }
+        const r = q / p;
+        if (p < 0) { if (r > t1) { ok = false; break; } if (r > t0) t0 = r; } else { if (r < t0) { ok = false; break; } if (r < t1) t1 = r; }
+      }
+      if (!ok) { if (cur) { out.push(cur); cur = null; } continue; }
+      const A = [ax + dx * t0, ay + dy * t0], B = [ax + dx * t1, ay + dy * t1];
+      if (!cur) cur = [A];
+      cur.push(B);
+      if (t1 < 1) { out.push(cur); cur = null; }
+    }
+    if (cur) out.push(cur);
+    return out.filter((l) => l.length >= 2);
+  }
+  // roads of z16 tile (x16, y16) as GSI-like GeoJSON features (ROADS reads these)
+  function roads(x16, y16) {
+    const x = x16 >> 2, y = y16 >> 2, ix = x16 & 3, iy = y16 & 3;
+    return get(x, y).then((L) => {
+      const out = [];
+      for (const f of L.transportation || []) {
+        if (f.type !== 2) continue;
+        const p = f.props || {};
+        let w = WIDTH[p.class]; if (!w) continue;
+        if (p.ramp) w = Math.min(w, 6);
+        const ext = f.extent || 4096, q = ext / 4;
+        const state = p.brunnel === 'bridge' ? '橋' : p.brunnel === 'tunnel' ? 'トンネル' : '';
+        for (const line of f.geom) for (const piece of clip(line, ix * q, iy * q, (ix + 1) * q, (iy + 1) * q)) {
+          out.push({ geometry: { type: 'LineString', coordinates: piece.map((pt) => lonlat(x, y, pt[0], pt[1], ext)) }, properties: { Width: w, state, type: p.class === 'track' ? 'track' : '', surface: p.surface || '' } });
+        }
+      }
+      return out;
+    });
+  }
+  // buildings of z16 tile (x16, y16): polygons re-expressed in that z16 tile's own extent units
+  function buildings(x16, y16) {
+    const x = x16 >> 2, y = y16 >> 2, ix = x16 & 3, iy = y16 & 3;
+    return get(x, y).then((L) => (L.building || []).map((f) => {
+      const ext = f.extent || 4096, q = ext / 4;
+      return { type: f.type, extent: ext, props: { omt: 1, h: f.props.render_height, h0: f.props.render_min_height || 0 },
+        geom: f.geom.map((ring) => ring.map((pt) => [(pt[0] - ix * q) * 4, (pt[1] - iy * q) * 4])) };
+    }));
+  }
+  return { get, roads, buildings };
+})();
+if (typeof module !== 'undefined') module.exports = OMT;
+
 // Buildings around the car from GSI vector tiles (optimal_bvmap BldA footprints, z16).
 // GSI has outlines and a type, not heights: 普通建物 (houses, 1-2 floors), 堅ろう建物 (concrete,
 // floors from the footprint size), 高層建物 (high-rise) and 無壁舎 (open sheds). Heights are a
@@ -4166,6 +4294,10 @@ const BLDG = (() => {
     if (t) { t.used = performance.now(); return t; }
     t = { k, x, y, state: 'loading', used: performance.now() };
     tiles.set(k, t);
+    if (W.region !== 'jp') {
+      OMT.buildings(x, y).then((f) => { t.raw = f; t.state = 'data'; }).catch(() => { t.raw = []; t.state = 'data'; });
+      return t;
+    }
     fetch('https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/' + Z + '/' + x + '/' + y + '.pbf').then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => {
       t.raw = b ? (MVT.decode(new Uint8Array(b), new Set(['BldA'])).BldA || []) : []; t.state = 'data';
     }).catch(() => { t.raw = []; t.state = 'data'; });
@@ -4202,7 +4334,9 @@ const BLDG = (() => {
       }
       else if (code === 3111) { floors = 1; color = [0.6, 0.6, 0.62]; }
       else { floors = area < 50 ? 1 : r < 0.75 ? 2 : 1; const k = hash(Cy, Cx); color = k < 0.4 ? [0.85, 0.82, 0.76] : k < 0.7 ? [0.72, 0.7, 0.66] : k < 0.85 ? [0.62, 0.55, 0.48] : [0.8, 0.8, 0.82]; }
-      const Ht = code === 3111 ? 4.0 : floors * (code === 3101 ? 2.9 : 3.3) + 0.6;
+      let Ht = code === 3111 ? 4.0 : floors * (code === 3101 ? 2.9 : 3.3) + 0.6;
+      // OpenStreetMap buildings: use the mapped height when there is one
+      if (f.props.omt) { if (f.props.h > 0) Ht = Math.max(2.5, f.props.h - f.props.h0); floors = Math.max(1, Math.round(Ht / 3)); }
       let base = 1e9; for (const p of pts) base = Math.min(base, W.ground(p[0], p[1]).h);
       const top = base + Ht;
       // walls
@@ -4332,6 +4466,8 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     { id: 'kyoto', name: '京都 清水寺', lat: 34.9949, lon: 135.7850, hdg: 270 },
     { id: 'aso', name: '阿蘇 ミルクロード', lat: 32.9630, lon: 131.0420, hdg: 0 },
     { id: 'biei', name: '北海道 美瑛の丘', lat: 43.5880, lon: 142.4670, hdg: 90 },
+    { id: 'stelvio', name: '🌍 アルプス ステルヴィオ峠（イタリア）', lat: 46.5287, lon: 10.4532, hdg: 70 },
+    { id: 'stelvio48', name: '🌍 ステルヴィオ峠 東側ヘアピン（下から上る）', lat: 46.5334, lon: 10.4745, hdg: 250 },
   ];
   const VEHICLES = [
     { id: 'gr_yaris', name: 'GR ヤリス', kind: 'car', color: 0xe9e9e6 },
@@ -4641,8 +4777,13 @@ if (typeof module !== 'undefined') module.exports = BLDG;
 
   // ------------------------------------------------------------------ spawning / switching
   let loading = 0, spawnWait = null, lastSafe = null, odo = 0;
+  function setCredit() {
+    $('credit').innerHTML = W.region === 'jp'
+      ? '地図・標高・航空写真: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a>'
+      : '航空写真・地図: Esri, Maxar, Earthstar Geographics · 標高: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> · 道路・建物: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> / OpenFreeMap';
+  }
   function startAt(lat, lon, hdg, kind) {
-    W.setOrigin(lat, lon); ROADS.clear(); BLDG.clear(); W.clear(); W.setRenderOrigin(0, 0);
+    W.setOrigin(lat, lon); setCredit(); ROADS.clear(); BLDG.clear(); W.clear(); W.setRenderOrigin(0, 0);
     spawnWait = { X: 0, Y: 0, hdg: hdg || 0, kind };
     loading = 1;
   }
@@ -4710,7 +4851,9 @@ if (typeof module !== 'undefined') module.exports = BLDG;
   // ------------------------------------------------------------------ camera
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), camOff = new THREE.Vector3(0, 4, 18), camUp = new THREE.Vector3(0, 1, 0);
   let camInit = true;
-  let camH = 0, camUpY = 2, camK = 1, camCX = 0, camCY = 0;
+  let camH = 0, camUpY = 2, camK = 1, camLift = 0, camCX = 0, camCY = 0;
+  // the ground as drawn and driven (roads smoothed into the DEM, cuttings, embankments, bridges)
+  const camGround = (X, Y) => (ROADS.enabled ? RH(X, Y) : W.ground(X, Y).h);
   // chase cams: nothing (hill, crest, building) may stand between the camera and the car.
   // Walks from the car toward the wanted camera spot; returns how far along it is still clear (0..1).
   function clearFraction(fx, fy, fz, cx, cy, cz) {
@@ -4719,7 +4862,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     const N = Math.min(40, Math.ceil(L / 0.75));
     for (let i = 1; i <= N; i++) {
       const t = i / N, x = fx + dx * t, y = fy + dy * t, z = fz + dz * t, X = x + o.X, Y = -z + o.Y;
-      let blocked = y < W.ground(X, Y).h + 0.35;
+      let blocked = y < camGround(X, Y) + 0.35;
       if (!blocked && BLDG.enabled) { const b = BLDG.inside(X, Y); blocked = !!(b && y < b.P.top + 0.3); }
       if (blocked) return Math.max(Math.min(1, 1.8 / L), (i - 1) / N - 0.4 / L);
     }
@@ -4755,14 +4898,20 @@ if (typeof module !== 'undefined') module.exports = BLDG;
         const hb = bk * Math.cos(look.pitch);
         const tx = px - Math.cos(camH) * hb, tz = pz + Math.sin(camH) * hb;
         let ty = py + camUpY;
-        const gh = W.ground(tx + o.X, -tz + o.Y).h + 0.6; if (ty < gh) ty = gh;
+        const gh = camGround(tx + o.X, -tz + o.Y) + 0.6; if (ty < gh) ty = gh;
         // hills / buildings in between: come in at once, go back out gently
-        const fy = py + 0.9, k = clearFraction(px, fy, pz, tx, ty, tz);
+        // hill / crest in between: first try looking over it from a little higher, only then come closer
+        const fy = py + 0.9;
+        let lift = 0, k = 1;
+        for (const l of [0, 1.5, 3, 5]) { lift = l; k = clearFraction(px, fy, pz, tx, ty + l, tz); if (k >= 1) break; }
+        camLift = lift > camLift ? camLift + (lift - camLift) * (1 - Math.exp(-dt * 8)) : camLift + (lift - camLift) * (1 - Math.exp(-dt * 1.5));
+        if (camLift < lift - 0.05) k = clearFraction(px, fy, pz, tx, ty + camLift, tz);   // still rising: check where it really is
         camK = k < camK ? k : camK + (k - camK) * (1 - Math.exp(-dt * 3));
-        camPos.set(px + (tx - px) * camK, fy + (ty - fy) * camK + (1 - camK) * 1.2, pz + (tz - pz) * camK);
-        const gh2 = W.ground(camPos.x + o.X, -camPos.z + o.Y).h + 0.5; if (camPos.y < gh2) camPos.y = gh2;
+        const cy = ty + camLift;
+        camPos.set(px + (tx - px) * camK, fy + (cy - fy) * camK + (1 - camK) * 1.2, pz + (tz - pz) * camK);
+        const gh2 = camGround(camPos.x + o.X, -camPos.z + o.Y) + 0.5; if (camPos.y < gh2) camPos.y = gh2;
         camera.position.copy(camPos); camera.up.set(0, 1, 0);
-        camLook.set(px + c * 2, py + 0.9, pz - s * 2);
+        camLook.set(px + c * 2 * camK, py + 0.9, pz - s * 2 * camK);   // close in: aim at the car itself
         camera.lookAt(camLook); camera.fov = 60 + clamp(car.speed * 0.15, 0, 12);
       }
     } else {
@@ -4836,7 +4985,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
   }
   // draw the GSI pale map centred on lat/lon at zoom z (fractional ok) into ctx (w x h), rotated by rot
   function drawMap(ctx, w, h, lat, lon, z, rot) {
-    const zi = Math.max(5, Math.min(16, Math.floor(z))), sc = Math.pow(2, z - zi);
+    const zi = Math.max(2, Math.min(16, Math.floor(z))), sc = Math.pow(2, z - zi);
     const n = 1 << zi, px = (lon + 180) / 360 * n * 256, s = Math.sin(lat * D2R), py = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n * 256;
     ctx.save(); ctx.fillStyle = '#dfe6e0'; ctx.fillRect(0, 0, w, h);
     ctx.translate(w / 2, h / 2); if (rot) ctx.rotate(rot); ctx.scale(sc, sc);
@@ -4864,10 +5013,23 @@ if (typeof module !== 'undefined') module.exports = BLDG;
 
   // reverse geocoding for the place label (GSI LonLatToAddress), at most every 6 s
   let geoT = -10, placeName = '';
+  let geoLL = null;
   function updatePlace(now) {
     if (now - geoT < 6 || !netOK) return;
-    geoT = now;
     const [lat, lon] = playerLatLon();
+    if (!W.inJapan(lat, lon)) {
+      // outside Japan: OpenStreetMap Nominatim (at most every 15 s, and only after moving ~1 km)
+      if (now - geoT < 15 || (geoLL && Math.hypot(lat - geoLL[0], (lon - geoLL[1]) * Math.cos(lat * D2R)) < 0.009)) return;
+      geoT = now; geoLL = [lat, lon];
+      fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=12&accept-language=ja&lat=' + lat.toFixed(5) + '&lon=' + lon.toFixed(5))
+        .then((r) => r.json()).then((j) => {
+          const a = j && j.address;
+          if (!a) { placeName = mode === 'jet' ? '海の上' : ''; return; }
+          placeName = [a.country, (a.state || '').split('/')[0], a.city || a.town || a.village || a.municipality || a.hamlet].filter(Boolean).join(' ');
+        }).catch(() => {});
+      return;
+    }
+    geoT = now;
     fetch('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=' + lat.toFixed(5) + '&lon=' + lon.toFixed(5))
       .then((r) => r.json()).then((j) => {
         const r = j && j.results;
@@ -4945,7 +5107,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     const p = ptrs.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
-    if (ptrs.size === 2) { const d = pinchDist(); if (mv.pinch) mv.z = clamp(mv.z + Math.log2(d / mv.pinch), 5, 16); mv.pinch = d; mv.moved = true; drawBig(); return; }
+    if (ptrs.size === 2) { const d = pinchDist(); if (mv.pinch) mv.z = clamp(mv.z + Math.log2(d / mv.pinch), 2, 16); mv.pinch = d; mv.moved = true; drawBig(); return; }
     if (Math.abs(dx) + Math.abs(dy) > 0 && (mv.moved || Math.abs(dx) + Math.abs(dy) > 3)) {
       mv.moved = true;
       const [lat, lon] = pxToLL(mcv.width / 2 - dx, mcv.height / 2 - dy); mv.lat = lat; mv.lon = lon; drawBig();
@@ -4955,7 +5117,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     const was = ptrs.size; ptrs.delete(e.pointerId);
     if (!mv.moved && was === 1) { const [lat, lon] = pxToLL(e.clientX, e.clientY); warpTo(lat, lon); }
   });
-  mcv.addEventListener('wheel', (e) => { e.preventDefault(); const k = -e.deltaY * 0.002; const before = pxToLL(e.clientX, e.clientY); mv.z = clamp(mv.z + k, 5, 16); const after = pxToLL(e.clientX, e.clientY); mv.lat += before[0] - after[0]; mv.lon += before[1] - after[1]; drawBig(); }, { passive: false });
+  mcv.addEventListener('wheel', (e) => { e.preventDefault(); const k = -e.deltaY * 0.002; const before = pxToLL(e.clientX, e.clientY); mv.z = clamp(mv.z + k, 2, 16); const after = pxToLL(e.clientX, e.clientY); mv.lat += before[0] - after[0]; mv.lon += before[1] - after[1]; drawBig(); }, { passive: false });
   setInterval(drawBig, 500);
   $('mapClose').onclick = () => toggleMap(false);
   $('bMap').onclick = () => toggleMap(true);
@@ -4964,11 +5126,16 @@ if (typeof module !== 'undefined') module.exports = BLDG;
   $('bMenu').onclick = () => showMenu(true);
   function findPlace() {
     const q = $('mapSearch').value.trim(); if (!q) return;
-    fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q)).then((r) => r.json()).then((j) => {
+    const world = () => fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ja&q=' + encodeURIComponent(q)).then((r) => r.json()).then((j) => {
       if (!j || !j.length) { toast('見つかりませんでした'); return; }
+      mv.lat = +j[0].lat; mv.lon = +j[0].lon; mv.z = 13; drawBig();
+      toast(String(j[0].display_name).split(',').slice(0, 3).join(',').replace(/[<>&]/g, '') + '<small>地図をタップでワープ</small>');
+    });
+    fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q)).then((r) => r.json()).then((j) => {
+      if (!j || !j.length) return world();
       const c = j[0].geometry.coordinates; mv.lon = c[0]; mv.lat = c[1]; mv.z = 14; drawBig();
       toast(j[0].properties.title.replace(/[<>&]/g, '') + '<small>地図をタップでワープ</small>');
-    }).catch(() => toast('検索できませんでした'));
+    }).catch(() => world()).catch(() => toast('検索できませんでした'));
   }
   $('mapFind').onclick = findPlace;
   $('mapSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') findPlace(); e.stopPropagation(); });
@@ -5026,7 +5193,12 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     if (Math.hypot(px - W.origin.X, py - W.origin.Y) > 3000) { W.setRenderOrigin(Math.round(px), Math.round(py)); ROADS.setRenderOrigin(); BLDG.setRenderOrigin(); }
     if (spawnWait) {
       let ok = W.needGround(spawnWait.X, spawnWait.Y, 60, -100);
-      if (spawnWait.kind === 'car') { ROADS.enabled = true; ROADS.update(spawnWait.X, spawnWait.Y, 700); ok = ok && ROADS.readyAround(spawnWait.X, spawnWait.Y); }
+      if (spawnWait.kind === 'car') {
+        ROADS.enabled = true; ROADS.update(spawnWait.X, spawnWait.Y, 700); ok = ok && ROADS.readyAround(spawnWait.X, spawnWait.Y);
+        // and the detailed terrain around the start (in steep mountains the coarse tiles are far off the real ground)
+        const fine = (x, y) => { const d = W.debugAt(x, y); return d && parseInt(d.k, 10) >= 15; };
+        ok = ok && fine(spawnWait.X, spawnWait.Y) && fine(spawnWait.X + 120, spawnWait.Y) && fine(spawnWait.X - 120, spawnWait.Y) && fine(spawnWait.X, spawnWait.Y + 120) && fine(spawnWait.X, spawnWait.Y - 120);
+      }
       spawnWait.t = (spawnWait.t || 0) + dt;
       if (ok || (spawnWait.t > 25 && W.needGround(spawnWait.X, spawnWait.Y, 60, -100))) finishSpawn();
     }
