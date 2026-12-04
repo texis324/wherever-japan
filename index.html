@@ -4709,27 +4709,21 @@ if (typeof module !== 'undefined') module.exports = BLDG;
 
   // ------------------------------------------------------------------ camera
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), camOff = new THREE.Vector3(0, 4, 18), camUp = new THREE.Vector3(0, 1, 0);
-  let camInit = true, camOX = W.origin.X, camOY = W.origin.Y;
+  let camInit = true;
+  let camH = 0, camUpY = 2, camK = 1, camCX = 0, camCY = 0;
   // chase cams: nothing (hill, crest, building) may stand between the camera and the car.
-  // Walk from the car toward the camera; at the first blocked point pull the camera in front of it
-  // (and lift it a little), and never leave it under the ground.
-  function keepCarInView(fx, fy, fz) {
-    const o = W.origin, dx = camPos.x - fx, dy = camPos.y - fy, dz = camPos.z - fz, L = Math.hypot(dx, dy, dz);
-    if (L < 0.5) return;
+  // Walks from the car toward the wanted camera spot; returns how far along it is still clear (0..1).
+  function clearFraction(fx, fy, fz, cx, cy, cz) {
+    const o = W.origin, dx = cx - fx, dy = cy - fy, dz = cz - fz, L = Math.hypot(dx, dy, dz);
+    if (L < 0.5) return 1;
     const N = Math.min(40, Math.ceil(L / 0.75));
-    let tOk = 1;
     for (let i = 1; i <= N; i++) {
       const t = i / N, x = fx + dx * t, y = fy + dy * t, z = fz + dz * t, X = x + o.X, Y = -z + o.Y;
       let blocked = y < W.ground(X, Y).h + 0.35;
       if (!blocked && BLDG.enabled) { const b = BLDG.inside(X, Y); blocked = !!(b && y < b.P.top + 0.3); }
-      if (blocked) { tOk = Math.max(0, (i - 1) / N - 0.4 / L); break; }
+      if (blocked) return Math.max(Math.min(1, 1.8 / L), (i - 1) / N - 0.4 / L);
     }
-    if (tOk < 1) {
-      const t = Math.max(tOk, Math.min(1, 1.8 / L));
-      camPos.set(fx + dx * t, fy + dy * t + (1 - t) * 1.2, fz + dz * t);
-    }
-    const gh = W.ground(camPos.x + o.X, -camPos.z + o.Y).h + 0.5;
-    if (camPos.y < gh) camPos.y = gh;
+    return 1;
   }
   function updateCamera(dt) {
     if (!look.drag && performance.now() - look.released > 900) { const k = Math.exp(-dt * 2.5); look.yaw *= k; look.pitch *= k; }
@@ -4748,15 +4742,25 @@ if (typeof module !== 'undefined') module.exports = BLDG;
         const vdir = car.speed > 3 && car.vx > 0 ? Math.atan2(car.vx * s + car.vy * c, car.vx * c - car.vy * s) : car.yaw;
         let dy = vdir - car.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
         const h = car.yaw + dy * 0.35 + look.yaw + (car.gear === -1 && car.vx < -1 ? 0 : 0);
-        const tx = px - Math.cos(h) * bk * Math.cos(look.pitch), tz = pz + Math.sin(h) * bk * Math.cos(look.pitch);
-        let ty = py + up + Math.sin(look.pitch) * bk;
+        // The camera hangs off the car at a fixed distance and only its ANGLE trails behind
+        // (no position lag), so it keeps up at any speed and swings round smoothly in corners.
+        let dh = h - camH; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+        const jump = camInit || Math.hypot(car.X - camCX, car.Y - camCY) > 30;   // warp / reset / car swap
+        camCX = car.X; camCY = car.Y;
+        if (jump) { camH = h; camUpY = up + Math.sin(look.pitch) * bk; camK = 1; camInit = false; }
+        else {
+          camH += dh * (1 - Math.exp(-dt * (6 + Math.abs(dh) * 10)));   // the further behind, the faster it catches up
+          camUpY += (up + Math.sin(look.pitch) * bk - camUpY) * (1 - Math.exp(-dt * 6));
+        }
+        const hb = bk * Math.cos(look.pitch);
+        const tx = px - Math.cos(camH) * hb, tz = pz + Math.sin(camH) * hb;
+        let ty = py + camUpY;
         const gh = W.ground(tx + o.X, -tz + o.Y).h + 0.6; if (ty < gh) ty = gh;
-        const target = new THREE.Vector3(tx, ty, tz);
-        // the render origin moves every 3 km: carry the camera with it, or it is left 3 km behind
-        if (o.X !== camOX || o.Y !== camOY) { camPos.x -= o.X - camOX; camPos.z += o.Y - camOY; camOX = o.X; camOY = o.Y; }
-        // warp / reset / car swap: jump straight there instead of flying in from far away
-        if (camInit || camPos.distanceTo(target) > Math.max(40, bk * 4)) { camPos.copy(target); camInit = false; } else camPos.lerp(target, 1 - Math.exp(-dt * 8));
-        keepCarInView(px, py + 0.9, pz);
+        // hills / buildings in between: come in at once, go back out gently
+        const fy = py + 0.9, k = clearFraction(px, fy, pz, tx, ty, tz);
+        camK = k < camK ? k : camK + (k - camK) * (1 - Math.exp(-dt * 3));
+        camPos.set(px + (tx - px) * camK, fy + (ty - fy) * camK + (1 - camK) * 1.2, pz + (tz - pz) * camK);
+        const gh2 = W.ground(camPos.x + o.X, -camPos.z + o.Y).h + 0.5; if (camPos.y < gh2) camPos.y = gh2;
         camera.position.copy(camPos); camera.up.set(0, 1, 0);
         camLook.set(px + c * 2, py + 0.9, pz - s * 2);
         camera.lookAt(camLook); camera.fov = 60 + clamp(car.speed * 0.15, 0, 12);
