@@ -3183,6 +3183,96 @@ window.WheelInput = (function () {
   return { create, LOCK };
 })();
 
+// What a place looks like: building colours, roofs and windows, road markings, which side you drive on
+// and what grows there, picked from the session origin (lat/lon). Rough regions, not borders.
+const STYLE = (() => {
+  // palettes: [r, g, b] 0..1
+  const P = {
+    jp: {
+      name: 'jp', walls: [[0.86, 0.85, 0.82], [0.74, 0.73, 0.71], [0.82, 0.77, 0.68], [0.68, 0.71, 0.74], [0.9, 0.89, 0.86], [0.6, 0.52, 0.45]],
+      roofs: [[0.26, 0.28, 0.32], [0.2, 0.22, 0.27], [0.3, 0.33, 0.4], [0.42, 0.3, 0.24], [0.35, 0.36, 0.36]],
+      pitched: 0.85, pitchMaxArea: 260, pitchMaxFloors: 3, slope: 0.45, win: 0, glassFrom: 9999,
+      centre: [0.9, 0.7, 0.15], centreYellowFrom: 13, left: true,
+    },
+    // Mediterranean: warm plaster, terracotta roofs, tall windows with shutters
+    med: {
+      name: 'med', walls: [[0.9, 0.82, 0.66], [0.86, 0.7, 0.52], [0.93, 0.88, 0.78], [0.8, 0.6, 0.45], [0.88, 0.78, 0.6], [0.95, 0.92, 0.86]],
+      roofs: [[0.66, 0.33, 0.22], [0.6, 0.3, 0.2], [0.72, 0.4, 0.27], [0.55, 0.32, 0.24]],
+      pitched: 0.9, pitchMaxArea: 2500, pitchMaxFloors: 7, slope: 0.32, win: 1, glassFrom: 70,
+      centre: [0.9, 0.9, 0.88], left: false,
+    },
+    // north / central Europe: stone and brick, slate or zinc roofs (Paris, London, the Alps)
+    eun: {
+      name: 'eun', walls: [[0.86, 0.82, 0.72], [0.78, 0.74, 0.66], [0.62, 0.4, 0.32], [0.55, 0.35, 0.28], [0.9, 0.88, 0.82], [0.7, 0.68, 0.64]],
+      roofs: [[0.34, 0.37, 0.42], [0.3, 0.32, 0.36], [0.45, 0.28, 0.22], [0.4, 0.42, 0.45]],
+      pitched: 0.9, pitchMaxArea: 2500, pitchMaxFloors: 7, slope: 0.6, win: 1, glassFrom: 60,
+      centre: [0.9, 0.9, 0.88], left: false,
+    },
+    // North America: siding houses, glass towers downtown, yellow centre lines
+    na: {
+      name: 'na', walls: [[0.88, 0.87, 0.84], [0.76, 0.72, 0.64], [0.62, 0.66, 0.7], [0.6, 0.38, 0.3], [0.82, 0.8, 0.72], [0.7, 0.7, 0.68]],
+      roofs: [[0.3, 0.3, 0.31], [0.38, 0.34, 0.3], [0.25, 0.26, 0.28], [0.45, 0.42, 0.38]],
+      pitched: 0.85, pitchMaxArea: 400, pitchMaxFloors: 2, slope: 0.4, win: 2, glassFrom: 35,
+      centre: [0.95, 0.75, 0.1], centreYellowFrom: 0, left: false,
+    },
+    // desert cities: sand and white, flat roofs, glass towers
+    desert: {
+      name: 'desert', walls: [[0.9, 0.84, 0.72], [0.94, 0.92, 0.86], [0.84, 0.74, 0.6], [0.8, 0.78, 0.72]],
+      roofs: [[0.85, 0.8, 0.7]], pitched: 0, pitchMaxArea: 0, pitchMaxFloors: 0, slope: 0, win: 2, glassFrom: 30,
+      centre: [0.95, 0.75, 0.1], left: false,
+    },
+    // Korea / China / Hong Kong / Taiwan: concrete towers, tiles on old houses
+    ea: {
+      name: 'ea', walls: [[0.88, 0.87, 0.84], [0.78, 0.77, 0.74], [0.84, 0.8, 0.72], [0.7, 0.72, 0.74], [0.92, 0.9, 0.86]],
+      roofs: [[0.25, 0.27, 0.3], [0.3, 0.32, 0.36], [0.5, 0.3, 0.24]],
+      pitched: 0.6, pitchMaxArea: 200, pitchMaxFloors: 2, slope: 0.45, win: 0, glassFrom: 45,
+      centre: [0.95, 0.75, 0.1], centreYellowFrom: 0, left: false,
+    },
+    // Australia / NZ: brick and weatherboard houses, terracotta or iron roofs, drive on the left
+    oc: {
+      name: 'oc', walls: [[0.9, 0.88, 0.84], [0.72, 0.5, 0.38], [0.82, 0.76, 0.66], [0.7, 0.72, 0.72]],
+      roofs: [[0.62, 0.32, 0.22], [0.36, 0.38, 0.4], [0.5, 0.52, 0.54]],
+      pitched: 0.9, pitchMaxArea: 450, pitchMaxFloors: 2, slope: 0.4, win: 2, glassFrom: 40,
+      centre: [0.9, 0.9, 0.88], left: true,
+    },
+    // anywhere else: plain plaster, mixed roofs
+    gen: {
+      name: 'gen', walls: [[0.86, 0.84, 0.8], [0.78, 0.72, 0.62], [0.9, 0.88, 0.84], [0.7, 0.66, 0.6]],
+      roofs: [[0.55, 0.35, 0.26], [0.36, 0.38, 0.4]],
+      pitched: 0.6, pitchMaxArea: 300, pitchMaxFloors: 3, slope: 0.4, win: 1, glassFrom: 50,
+      centre: [0.9, 0.9, 0.88], left: false,
+    },
+  };
+  // countries that drive on the left (rough boxes): UK/Ireland, HK/Macau, Thailand…, India…, southern Africa, NZ/Aus
+  const LEFT = [[49.8, -11, 60.9, 1.8], [22.1, 113.8, 22.6, 114.5], [5.5, 97.3, 20.5, 105.7], [6, 68, 35.5, 89], [-35, 10, -15, 41], [-48, 110, -9, 180], [-11, 95, 6, 141]];
+  function region(lat, lon) {
+    if (lat > 24 && lat < 46 && lon > 122.5 && lon < 146) return 'jp';
+    if (lat > -48 && lat < -9 && lon > 110) return 'oc';
+    if (lat > 14 && lat < 72 && lon > -170 && lon < -52) return lat < 33 && lon > -118 && lon < -86 ? 'desert' : 'na';
+    if (lat > 12 && lat < 37 && lon > 34 && lon < 62) return 'desert';
+    if (lat > 15 && lat < 33 && lon > -18 && lon < 34) return 'desert';
+    if (lat > 34 && lat < 46.2 && lon > -10 && lon < 36) return 'med';
+    if (lat >= 46.2 && lat < 72 && lon > -25 && lon < 40) return 'eun';
+    if (lat > 18 && lat < 45 && lon > 100 && lon < 131) return 'ea';
+    return 'gen';
+  }
+  let cur = P.jp, lat0 = 35, lon0 = 136;
+  function set(lat, lon) {
+    lat0 = lat; lon0 = lon;
+    cur = Object.assign({}, P[region(lat, lon)]);
+    cur.left = cur.name === 'jp' || LEFT.some((b) => lat > b[0] && lat < b[2] && lon > b[1] && lon < b[3]);
+    if (cur.name === 'oc' || (cur.left && cur.name !== 'jp')) cur.centre = [0.9, 0.9, 0.88];
+    // climate for trees: palms in the tropics and hot deserts, conifers in the north
+    const a = Math.abs(lat);
+    cur.palm = a < 24 ? 0.6 : cur.name === 'desert' ? 0.7 : (cur.name === 'med' || cur.name === 'oc') && a < 38 ? 0.15 : (cur.name === 'na' && lat < 35) ? 0.35 : 0;
+    cur.conifer = a > 58 ? 0.7 : a > 50 ? 0.3 : cur.name === 'jp' ? 0.35 : 0.06;
+    cur.umbrella = cur.name === 'med' ? 0.25 : 0;      // umbrella pines (Rome)
+    return cur;
+  }
+  return { set, region, get cur() { return cur; }, get lat() { return lat0; }, get lon() { return lon0; } };
+})();
+if (typeof module !== 'undefined') module.exports = STYLE;
+
 // Real-world terrain streamed on demand from GSI tiles (地理院タイル):
 //  - elevation: dem5a_png z15 (5 m laser DEM, where surveyed) and dem_png z<=14 (10 m DEM and coarser)
 //  - ground texture: seamlessphoto (aerial photo mosaic) up to z17
@@ -3211,6 +3301,7 @@ const WORLD = (() => {
   }
   let region = 'jp';
   function setOrigin(lat, lon) {
+    if (typeof STYLE !== 'undefined') STYLE.set(lat, lon);
     lat0 = lat; lon0 = lon; K = Math.cos(lat * PI / 180); MX0 = lonToMx(lon); MY0 = latToMy(lat);
     const r = inJapan(lat, lon) ? 'jp' : 'world';
     if (r !== region) {
@@ -3818,7 +3909,7 @@ const ROADS = (() => {
     }`;
   const FS = `
     #include <logdepthbuf_pars_fragment>
-    uniform vec3 fogColor; uniform vec3 hazeColor; uniform float fogDensity;
+    uniform vec3 fogColor; uniform vec3 hazeColor; uniform float fogDensity; uniform vec3 cenC; uniform float yFrom;
     varying vec2 vUv; varying float vW; varying float vK; varying float vDist; varying float vL;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main() {
@@ -3843,13 +3934,13 @@ const ROADS = (() => {
         c = mix(c, vec3(0.88), e * 0.9 * mk);
         if (vW >= 13.0) {
           float m = smoothstep(aa, 0.0, abs(abs(x) - 0.18) - 0.07);
-          c = mix(c, vec3(0.9, 0.7, 0.15), m * 0.9 * mk);
+          c = mix(c, cenC, m * 0.9 * mk);
           // lane lines on multi-lane roads
           float l = smoothstep(aa, 0.0, abs(abs(x) - (hw * 0.5 + 0.1)) - 0.06) * step(0.5, fract(s / 12.0));
           c = mix(c, vec3(0.86), l * 0.85 * mk);
         } else {
           float m = smoothstep(aa, 0.0, abs(x) - 0.07) * step(0.45, fract(s / 10.0));
-          c = mix(c, vec3(0.88), m * 0.9 * mk);
+          c = mix(c, vW >= yFrom ? cenC : vec3(0.88), m * 0.9 * mk);
         }
       }
       // soft shoulder into the photo
@@ -3865,7 +3956,7 @@ const ROADS = (() => {
     mat = new THREE.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
-      uniforms: { fogColor: fogUniforms.fogColor, hazeColor: fogUniforms.hazeColor, fogDensity: fogUniforms.fogDensity, camW: fogUniforms.camW },
+      uniforms: { fogColor: fogUniforms.fogColor, hazeColor: fogUniforms.hazeColor, fogDensity: fogUniforms.fogDensity, camW: fogUniforms.camW, cenC: { value: new THREE.Vector3(0.9, 0.7, 0.15) }, yFrom: { value: 13 } },
     });
   }
 
@@ -4097,11 +4188,14 @@ const ROADS = (() => {
       }
     }
     if (best && prefDir !== undefined) { let dd = best.dir - prefDir; dd = Math.atan2(Math.sin(dd), Math.cos(dd)); if (Math.abs(dd) > Math.PI / 2) best.dir += Math.PI; }
-    // keep left (Japan): move a quarter width to the left of the centre line on two-way roads
-    if (best && best.w >= 5) { const o = best.w * 0.25; best.X += -Math.sin(best.dir) * o; best.Y += Math.cos(best.dir) * o; }
+    // keep to the local side (left in Japan, the UK…): a quarter width off the centre line on two-way roads
+    if (best && best.w >= 5) { const o = best.w * 0.25 * (STYLE.cur.left ? 1 : -1); best.X += -Math.sin(best.dir) * o; best.Y += Math.cos(best.dir) * o; }
     return best;
   }
-  function clear() { for (const t of [...tiles.values()]) drop(t); grid.clear(); }
+  function clear() {
+    for (const t of [...tiles.values()]) drop(t); grid.clear();
+    if (mat) { const st = STYLE.cur; mat.uniforms.cenC.value.set(st.centre[0], st.centre[1], st.centre[2]); mat.uniforms.yFrom.value = st.centreYellowFrom === undefined ? 13 : st.centreYellowFrom; }
+  }
 
   return { debugSegs: () => [...tiles.values()].flatMap((t) => t.segs || []), debugTiles: () => [...tiles.values()].map((t) => ({ k: t.k, st: t.state, n: t.segs ? t.segs.length : -1, mesh: !!t.mesh, vis: t.mesh ? t.mesh.visible : null, X0: t.X0 | 0, Y0: t.Y0 | 0, pos: t.mesh ? [t.mesh.position.x | 0, t.mesh.position.y | 0, t.mesh.position.z | 0] : null, bs: t.mesh ? [t.mesh.geometry.boundingSphere.center.y | 0, t.mesh.geometry.boundingSphere.radius | 0] : null })), init, update, readyAt, readyAround, at, height, meshHeight, nearest, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; group && (group.visible = v); }, get enabled() { return enabled; } };
 })();
@@ -4261,11 +4355,22 @@ const OMT = (() => {
   // buildings of z16 tile (x16, y16): polygons re-expressed in that z16 tile's own extent units
   function buildings(x16, y16) {
     const x = x16 >> 2, y = y16 >> 2, ix = x16 & 3, iy = y16 & 3;
-    return get(x, y).then((L) => (L.building || []).map((f) => {
-      const ext = f.extent || 4096, q = ext / 4;
-      return { type: f.type, extent: ext, props: { omt: 1, h: f.props.render_height, h0: f.props.render_min_height || 0 },
-        geom: f.geom.map((ring) => ring.map((pt) => [(pt[0] - ix * q) * 4, (pt[1] - iy * q) * 4])) };
-    }));
+    // OpenFreeMap merges buildings with the same properties into one multipolygon (a Paris block can be
+    // 1000+ rings): split it into one feature per outer ring (positive area), holes are dropped
+    return get(x, y).then((L) => {
+      const out = [];
+      for (const f of L.building || []) {
+        if (f.props.hide_3d) continue;            // drawn by its building:part pieces instead
+        const ext = f.extent || 4096, q = ext / 4;
+        const props = { omt: 1, h: f.props.render_height, h0: f.props.render_min_height || 0, colour: f.props.colour };
+        for (const ring of f.geom) {
+          let A = 0; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) A += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+          if (A <= 0) continue;
+          out.push({ type: f.type, extent: ext, props, geom: [ring.map((pt) => [(pt[0] - ix * q) * 4, (pt[1] - iy * q) * 4])] });
+        }
+      }
+      return out;
+    });
   }
   return { get, roads, buildings };
 })();
@@ -4285,38 +4390,86 @@ const BLDG = (() => {
   const VS = `
     #include <common>
     #include <logdepthbuf_pars_vertex>
-    attribute vec3 col; attribute float floors;
+    attribute vec3 col; attribute float floors; attribute float wk;
     uniform vec3 camW;
-    varying vec3 vCol; varying vec3 vN; varying vec2 vUv; varying float vDist; varying float vFl;
+    varying vec3 vCol; varying vec3 vN; varying vec2 vUv; varying float vDist; varying float vFl; varying float vK; varying vec3 vV;
     void main() {
       vec4 wp = modelMatrix * vec4(position, 1.0);
       vec2 d = wp.xz - camW.xz; float d2 = dot(d, d);
       wp.y -= d2 / 12742000.0;
       vDist = sqrt(d2 + (wp.y - camW.y) * (wp.y - camW.y));
-      vCol = col; vN = normal; vUv = uv; vFl = floors;
+      vCol = col; vN = normal; vUv = uv; vFl = floors; vK = wk; vV = wp.xyz - camW;
       gl_Position = projectionMatrix * viewMatrix * wp;
       #include <logdepthbuf_vertex>
     }`;
   const FS = `
     #include <logdepthbuf_pars_fragment>
     uniform vec3 fogColor; uniform vec3 hazeColor; uniform float fogDensity; uniform vec3 sunDir;
-    varying vec3 vCol; varying vec3 vN; varying vec2 vUv; varying float vDist; varying float vFl;
+    varying vec3 vCol; varying vec3 vN; varying vec2 vUv; varying float vDist; varying float vFl; varying float vK; varying vec3 vV;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main() {
       #include <logdepthbuf_fragment>
       vec3 n = normalize(vN);
       vec3 c = vCol;
-      if (n.y < 0.5) {
-        // walls: window bands per floor (concrete) or a couple of windows (houses)
-        float fh = vFl > 2.5 ? 3.3 : 2.9;
-        float fy = fract(vUv.y / fh), fx = fract(vUv.x / (vFl > 2.5 ? 2.2 : 3.4));
-        float win = step(0.38, fy) * step(fy, 0.78) * step(0.22, fx) * step(fx, 0.78);
-        if (vUv.y < 0.6) win = 0.0;
-        float fade = 1.0 - smoothstep(250.0, 700.0, vDist);
-        c = mix(c, vec3(0.18, 0.22, 0.27) + 0.08 * step(0.5, fract(vUv.x * 0.37 + floor(vUv.y / fh) * 0.61)), win * fade * 0.85);
-        c *= 0.95 - 0.04 * step(fy, 0.06) * fade;
+      float fade = 1.0 - smoothstep(250.0, 700.0, vDist);
+      float spec = 0.0, glassK = 0.0;
+      if (vK > 2.5) {
+        // pitched roof: rows of tiles / slate running along the eaves
+        float r = fract(vUv.y / 0.32), sx = fract(vUv.x / 0.4 + floor(vUv.y / 0.32) * 0.5);
+        c *= 1.0 - fade * (0.16 * smoothstep(0.75, 1.0, r) + 0.05 * step(0.92, sx));
+        c *= 0.92 + 0.16 * hash(floor(vec2(vUv.x * 0.5, vUv.y * 0.6)));
+      } else if (n.y < 0.5) {
+        if (vK < 0.5) {
+          // Japan: window bands per floor (concrete) or a couple of windows (houses)
+          float fh = vFl > 2.5 ? 3.3 : 2.9;
+          float fy = fract(vUv.y / fh), fx = fract(vUv.x / (vFl > 2.5 ? 2.2 : 3.4));
+          float win = step(0.38, fy) * step(fy, 0.78) * step(0.22, fx) * step(fx, 0.78);
+          if (vUv.y < 0.6) win = 0.0;
+          c = mix(c, vec3(0.18, 0.22, 0.27) + 0.08 * step(0.5, fract(vUv.x * 0.37 + floor(vUv.y / fh) * 0.61)), win * fade * 0.85);
+          c *= 0.95 - 0.04 * step(fy, 0.06) * fade;
+        } else if (vK < 1.5) {
+          // Europe: tall windows with shutters, shop fronts, a cornice under the roof
+          float fh = 3.2, fl = floor(vUv.y / fh), fy = fract(vUv.y / fh), cx = vUv.x / 3.0, fx = fract(cx);
+          float win = step(0.28, fy) * step(fy, 0.86) * step(0.33, fx) * step(fx, 0.67);
+          float sh = step(0.28, fy) * step(fy, 0.86) * (step(0.2, fx) * step(fx, 0.33) + step(0.67, fx) * step(fx, 0.8));
+          float open = step(0.35, hash(vec2(floor(cx), fl)));
+          vec3 shc = vCol.r > vCol.b + 0.12 ? vec3(0.32, 0.4, 0.3) : vec3(0.42, 0.44, 0.42);
+          if (vFl > 2.5 && fl < 0.5) {
+            // ground floor: shop windows and a darker plinth
+            float shop = step(0.08, fy) * step(fy, 0.8) * step(0.12, fx) * step(fx, 0.88);
+            c = mix(c * 0.8, vec3(0.16, 0.18, 0.2) + 0.1 * hash(vec2(floor(cx), 7.0)), shop * fade * 0.9);
+          } else {
+            c = mix(c, shc, sh * open * fade * 0.85);
+            c = mix(c, vec3(0.12, 0.13, 0.15) + 0.06 * hash(vec2(floor(cx), fl)), win * fade * 0.9);
+            c *= 1.0 - 0.12 * step(0.2, fx) * step(fx, 0.8) * step(0.86, fy) * step(fy, 0.92) * fade;   // sills
+          }
+          c *= 1.0 - 0.1 * step(fy, 0.04) * fade;
+        } else {
+          // glass curtain wall (towers) / large windows (houses): mullions, sky reflection
+          if (vFl > 6.5) {
+            float fy = fract(vUv.y / 3.6), fx = fract(vUv.x / 1.6);
+            float mull = max(step(fx, 0.03), step(fy, 0.05));
+            float band = step(fy, 0.22);                                  // floor slab band
+            vec3 v = normalize(vV), rr = reflect(v, n);
+            float fr = pow(1.0 - abs(dot(v, n)), 2.0);
+            vec3 sky = rr.y > 0.0 ? mix(vec3(0.66, 0.75, 0.86), vec3(0.3, 0.48, 0.76), clamp(rr.y * 1.6, 0.0, 1.0)) : vec3(0.24, 0.24, 0.23);
+            vec3 g = mix(vCol * 0.5, sky, 0.5 + 0.4 * fr) * (0.9 + 0.18 * hash(vec2(floor(vUv.x / 1.6), floor(vUv.y / 3.6))));
+            g = mix(g, vCol * 0.42, band * 0.6 * fade);
+            c = mix(g, vCol * 0.9, mull * fade);
+            glassK = 1.0;
+            spec = pow(max(0.0, dot(rr, sunDir)), 40.0) * 0.6;
+          } else {
+            float fh = 3.0, fy = fract(vUv.y / fh), fx = fract(vUv.x / 4.2);
+            float win = step(0.35, fy) * step(fy, 0.8) * step(0.25, fx) * step(fx, 0.75);
+            if (vUv.y < 0.6) win = 0.0;
+            c = mix(c, vec3(0.16, 0.19, 0.22), win * fade * 0.85);
+            c = mix(c, vec3(0.95), (step(0.31, fy) * step(fy, 0.35) + step(0.8, fy) * step(fy, 0.84)) * step(0.23, fx) * step(fx, 0.77) * fade * 0.5);
+            c *= 1.0 - 0.05 * step(0.5, fract(vUv.y / 0.25)) * fade * step(vFl, 2.5) * (1.0 - win);   // siding
+          }
+        }
       }
       float l = 0.55 + 0.45 * max(0.0, dot(n, sunDir)) + 0.12 * n.y;
-      c *= l;
+      c = c * mix(l, 1.0, glassK * 0.7) + spec;
       float f = 1.0 - exp(-vDist * fogDensity);
       float h = 1.0 - exp(-vDist * fogDensity * 0.35);
       c = mix(c, hazeColor, h * 0.55);
@@ -4346,7 +4499,8 @@ const BLDG = (() => {
   }
   function build(t) {
     const [mx0, my0] = W.toMerc(0, 0), kS = 1 / (W.toMerc(1, 0)[0] - mx0);   // world metres per mercator metre
-    const pos = [], nrm = [], uv = [], col = [], fl = [], idx = [];
+    const pos = [], nrm = [], uv = [], col = [], fl = [], wkA = [], idx = [];
+    const ST = STYLE.cur, pick = (a, k) => a[Math.min(a.length - 1, Math.floor(k * a.length))];
     const polys = [];
     const ts = W.tsz(Z);
     const wx = (px, ext) => (-W.HALF + (t.x + px / ext) * ts - mx0) * kS;
@@ -4367,17 +4521,47 @@ const BLDG = (() => {
       const area = Math.abs(A), code = f.props.vt_code || f.props.ftCode || 3101;
       const Cx = wx(cx, ext), Cy = wy(cy, ext), r = hash(Cx * 0.13, Cy * 0.17);
       let floors, color;
+      const k1 = hash(Cy * 0.7, Cx * 0.3), k2 = hash(Cx * 0.31, Cy * 0.53), k3 = hash(Cy * 1.7, Cx * 2.3);
       if (code === 3103) { floors = 9 + Math.floor(r * 12); color = [0.78, 0.79, 0.8]; }
       else if (code === 3102) {
         floors = area < 120 ? 2 + Math.floor(r * 2) : area < 400 ? 2 + Math.floor(r * 3) : area < 1500 ? 3 + Math.floor(r * 4) : 4 + Math.floor(r * 6);
-        const k = hash(Cy * 0.7, Cx * 0.3);
-        color = k < 0.3 ? [0.86, 0.86, 0.84] : k < 0.55 ? [0.74, 0.74, 0.73] : k < 0.75 ? [0.82, 0.76, 0.66] : k < 0.9 ? [0.68, 0.72, 0.76] : [0.6, 0.5, 0.44];
+        color = pick(ST.walls, k1);
       }
       else if (code === 3111) { floors = 1; color = [0.6, 0.6, 0.62]; }
-      else { floors = area < 50 ? 1 : r < 0.75 ? 2 : 1; const k = hash(Cy, Cx); color = k < 0.4 ? [0.85, 0.82, 0.76] : k < 0.7 ? [0.72, 0.7, 0.66] : k < 0.85 ? [0.62, 0.55, 0.48] : [0.8, 0.8, 0.82]; }
+      else { floors = area < 50 ? 1 : r < 0.75 ? 2 : 1; color = pick(ST.walls, k1); }
       let Ht = code === 3111 ? 4.0 : floors * (code === 3101 ? 2.9 : 3.3) + 0.6;
       // OpenStreetMap buildings: use the mapped height when there is one
-      if (f.props.omt) { if (f.props.h > 0) Ht = Math.max(2.5, f.props.h - f.props.h0); floors = Math.max(1, Math.round(Ht / 3)); }
+      if (f.props.omt) {
+        if (f.props.h > 0) Ht = Math.max(2.5, f.props.h - f.props.h0); else Ht = area < 150 ? 3 + 3 * r : area < 600 ? 6 + 6 * r : 9 + 9 * r;
+        floors = Math.max(1, Math.round(Ht / 3));
+        if (typeof f.props.colour === 'string' && /^#[0-9a-f]{6}$/i.test(f.props.colour)) {
+          const v = parseInt(f.props.colour.slice(1), 16), oc = [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+          color = color.map((c, i) => c * 0.4 + oc[i] * 0.6);
+        }
+      }
+      // wall style: Japan / Europe / glass
+      let wk = ST.name === 'jp' || ST.name === 'ea' ? 0 : ST.win === 1 ? 1 : 2;
+      const glass = Ht >= ST.glassFrom || (code === 3103 && k2 < 0.35) || (ST.name !== 'jp' && Ht > 24 && k2 < 0.3 && ST.win !== 1);
+      if (glass) { wk = 2; floors = Math.max(floors, 7); color = pick([[0.42, 0.55, 0.66], [0.36, 0.44, 0.5], [0.5, 0.56, 0.56], [0.3, 0.38, 0.46], [0.55, 0.6, 0.62]], k3); }
+      if (wk === 2 && !glass) floors = Math.min(floors, 6);
+      // pitched roof: small, roughly rectangular buildings (houses, old town blocks)
+      let roof = null;
+      if (code !== 3111 && !glass && k2 < ST.pitched && area < ST.pitchMaxArea && floors <= ST.pitchMaxFloors && Ht < 26) {
+        let best = null;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (L < 1) continue;
+          const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+          let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+          for (const p of pts) { const u = p[0] * ux + p[1] * uy, v = -p[0] * uy + p[1] * ux; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+          const ar = (u1 - u0) * (v1 - v0);
+          if (!best || ar < best.ar) best = { ar, ux, uy, u0, u1, v0, v1 };
+        }
+        if (best && area / best.ar > 0.72) {
+          if (best.v1 - best.v0 > best.u1 - best.u0) best = { ux: -best.uy, uy: best.ux, u0: best.v0, u1: best.v1, v0: -best.u1, v1: -best.u0 };   // u = long axis
+          roof = best;
+        }
+      }
       let base = 1e9; for (const p of pts) base = Math.min(base, W.ground(p[0], p[1]).h);
       const top = base + Ht;
       // walls
@@ -4388,15 +4572,39 @@ const BLDG = (() => {
         const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;   // outward for CCW
         const v = pos.length / 3;
         for (const [p, uu] of [[a, u], [b, u + L]]) for (const y of [base - 1.5, top]) {
-          pos.push(p[0] - b0.X, y, -(p[1] - b0.Y)); nrm.push(nx, 0, -ny); uv.push(uu, y - base); col.push(...color); fl.push(floors);
+          pos.push(p[0] - b0.X, y, -(p[1] - b0.Y)); nrm.push(nx, 0, -ny); uv.push(uu, y - base); col.push(...color); fl.push(floors); wkA.push(wk);
         }
         idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
         u += L;
       }
-      // flat roof (slightly darker)
+      if (roof) {
+        // hip roof over the footprint's oriented box, with eaves
+        const o = 0.45, sl = ST.slope, R = roof, rc = pick(ST.roofs, k3);
+        const u0 = R.u0 - o, u1 = R.u1 + o, v0 = R.v0 - o, v1 = R.v1 + o, hw = (v1 - v0) / 2, vm = (v0 + v1) / 2;
+        const rise = hw * sl, ridge = Math.max(0, (u1 - u0) / 2 - hw), um = (u0 + u1) / 2;
+        const P = (u, v) => [u * R.ux - v * R.uy, u * R.uy + v * R.ux];
+        const e = top - o * sl, rt = e + rise;
+        const c00 = P(u0, v0), c10 = P(u1, v0), c11 = P(u1, v1), c01 = P(u0, v1), ra = P(um - ridge, vm), rb = P(um + ridge, vm);
+        const face = (q, hs, uvs) => {
+          // q: [[X,Y]..], hs: heights; normal from the first three points
+          const A = [q[0][0], hs[0], -q[0][1]], B = [q[1][0], hs[1], -q[1][1]], C = [q[2][0], hs[2], -q[2][1]];
+          let nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+          const nl = Math.hypot(nx, ny, nz) || 1; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+          const v = pos.length / 3;
+          for (let i = 0; i < q.length; i++) { pos.push(q[i][0] - b0.X, hs[i], -(q[i][1] - b0.Y)); nrm.push(nx / nl, ny / nl, nz / nl); uv.push(uvs[i][0], uvs[i][1]); col.push(...rc); fl.push(floors); wkA.push(3); }
+          if (q.length === 3) idx.push(v, v + 1, v + 2); else idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+        };
+        const sL = hw * Math.sqrt(1 + sl * sl);
+        face([c00, c10, rb, ra], [e, e, rt, rt], [[0, 0], [u1 - u0, 0], [um + ridge - u0, sL], [um - ridge - u0, sL]]);
+        face([c11, c01, ra, rb], [e, e, rt, rt], [[0, 0], [u1 - u0, 0], [um + ridge - u0, sL], [um - ridge - u0, sL]]);
+        face([c10, c11, rb], [e, e, rt], [[0, 0], [v1 - v0, 0], [hw, sL]]);
+        face([c01, c00, ra], [e, e, rt], [[0, 0], [v1 - v0, 0], [hw, sL]]);
+      }
+      // flat roof (slightly darker; under a pitched roof it closes the top of the walls)
       const tri = THREE.ShapeUtils.triangulateShape(pts.map((p) => new THREE.Vector2(p[0], p[1])), []);
-      const v0 = pos.length / 3, rc = color.map((c) => c * (code === 3101 ? 0.62 : 0.88));
-      for (const p of pts) { pos.push(p[0] - b0.X, top, -(p[1] - b0.Y)); nrm.push(0, 1, 0); uv.push(0, 0); col.push(...rc); fl.push(floors); }
+      const v0 = pos.length / 3, rc = roof ? [0.2, 0.2, 0.2] : glass ? color.map((c) => c * 0.7) : ST.win === 1 && area > 300 && ST.name !== 'jp' ? pick(ST.roofs, k3) : color.map((c) => c * (code === 3101 ? 0.62 : 0.88));
+      const rTop = roof ? top - 0.45 * ST.slope - 0.05 : top;
+      for (const p of pts) { pos.push(p[0] - b0.X, rTop, -(p[1] - b0.Y)); nrm.push(0, 1, 0); uv.push(0, 0); col.push(...rc); fl.push(floors); wkA.push(wk); }
       for (const tr of tri) idx.push(v0 + tr[0], v0 + tr[1], v0 + tr[2]);
       polys.push({ pts, top, base });
     }
@@ -4418,6 +4626,7 @@ const BLDG = (() => {
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute('col', new THREE.Float32BufferAttribute(col, 3));
       g.setAttribute('floors', new THREE.Float32BufferAttribute(fl, 1));
+      g.setAttribute('wk', new THREE.Float32BufferAttribute(wkA, 1));
       g.setIndex(idx); g.computeBoundingSphere();
       const m = new THREE.Mesh(g, mat); m.matrixAutoUpdate = false;
       t.X0 = b0.X; t.Y0 = b0.Y; t.mesh = m; place(t); group.add(m);
@@ -4481,6 +4690,215 @@ const BLDG = (() => {
   return { init, update, inside, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; if (group) group.visible = v; }, get enabled() { return enabled; } };
 })();
 if (typeof module !== 'undefined') module.exports = BLDG;
+
+// Trees where the aerial photo shows tree cover. Each z16 photo tile near the car is read pixel by
+// pixel: dark, textured green = canopy (grass is lighter and smoother, water is smooth). A tree is
+// planted there, coloured from the photo, and the species comes from the place (STYLE): broadleaf,
+// conifers (north, high mountains), palms (tropics, desert cities), umbrella pines (Mediterranean).
+const TREES = (() => {
+  const W = WORLD, Z = 16, STEP = 4;
+  let THREE = null, group = null, mat = null, geos = null;
+  const tiles = new Map();
+  const stats = { tiles: 0, count: 0 };
+  const hash = (x, y) => { const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); };
+
+  const VS = `
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    attribute float leaf;
+    uniform vec3 camW;
+    varying vec3 vCol; varying vec3 vN; varying float vDist; varying float vLeaf; varying float vH;
+    void main() {
+      vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+      vec2 d = wp.xz - camW.xz; float d2 = dot(d, d);
+      wp.y -= d2 / 12742000.0;
+      vDist = sqrt(d2 + (wp.y - camW.y) * (wp.y - camW.y));
+      vN = normalize(mat3(instanceMatrix) * normal);
+      vCol = instanceColor; vLeaf = leaf; vH = position.y + position.x * 3.1 + position.z * 1.7 + instanceMatrix[3][0] * 0.37;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+      #include <logdepthbuf_vertex>
+    }`;
+  const FS = `
+    #include <logdepthbuf_pars_fragment>
+    uniform vec3 fogColor; uniform vec3 hazeColor; uniform float fogDensity; uniform vec3 sunDir;
+    varying vec3 vCol; varying vec3 vN; varying float vDist; varying float vLeaf; varying float vH;
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec3 n = normalize(vN);
+      vec3 c = vLeaf > 0.5 ? vCol * (0.85 + 0.3 * fract(sin(floor(vH * 6.0)) * 43758.5)) : vec3(0.3, 0.24, 0.18);
+      float l = 0.5 + 0.5 * max(0.0, dot(n, sunDir)) + 0.1 * n.y;
+      c *= l;
+      float f = 1.0 - exp(-vDist * fogDensity);
+      float h = 1.0 - exp(-vDist * fogDensity * 0.35);
+      c = mix(c, hazeColor, h * 0.55);
+      gl_FragColor = vec4(mix(c, fogColor, f * f), 1.0);
+    }`;
+
+  // unit-height tree shapes (y 0..1, crown radius ~0.3), merged trunk + crown with a 'leaf' flag
+  function merge(parts) {
+    const pos = [], nrm = [], lf = [];
+    for (const [g, leaf] of parts) {
+      const G = g.index ? g.toNonIndexed() : g; G.computeVertexNormals();
+      const p = G.attributes.position.array, n = G.attributes.normal.array;
+      for (let i = 0; i < p.length; i++) { pos.push(p[i]); nrm.push(n[i]); }
+      for (let i = 0; i < p.length / 3; i++) lf.push(leaf);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute('leaf', new THREE.Float32BufferAttribute(lf, 1));
+    return g;
+  }
+  function makeGeos() {
+    const T = THREE;
+    const trunk = (h, r) => { const g = new T.CylinderGeometry(r * 0.7, r, h, 5, 1, true); g.translate(0, h / 2, 0); return g; };
+    const blob = (x, y, z, rx, ry) => { const g = new T.IcosahedronGeometry(1, 0); g.scale(rx, ry, rx); g.translate(x, y, z); return g; };
+    const cone = (y, h, r) => { const g = new T.ConeGeometry(r, h, 7, 1, true); g.translate(0, y + h / 2, 0); return g; };
+    const broad = merge([[trunk(0.45, 0.04), 0], [blob(0, 0.62, 0, 0.34, 0.3), 1], [blob(0.12, 0.78, 0.05, 0.22, 0.2), 1], [blob(-0.1, 0.5, -0.08, 0.24, 0.2), 1]]);
+    const conif = merge([[trunk(0.3, 0.035), 0], [cone(0.12, 0.5, 0.24), 1], [cone(0.42, 0.4, 0.18), 1], [cone(0.68, 0.32, 0.11), 1]]);
+    // palm: slim trunk, drooping fronds
+    const fr = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2, g = new T.PlaneGeometry(0.42, 0.08, 2, 1);
+      const p = g.attributes.position;
+      for (let j = 0; j < p.count; j++) { const x = p.getX(j) + 0.21; p.setXYZ(j, x, -0.5 * x * x + 0.06 * x, p.getY(j)); }
+      g.rotateY(a); g.translate(0, 0.96, 0); fr.push([g, 1]);
+    }
+    const palm = merge([[trunk(0.97, 0.025), 0], [blob(0, 0.96, 0, 0.06, 0.05), 1], ...fr]);
+    const umb = merge([[trunk(0.72, 0.035), 0], [blob(0, 0.8, 0, 0.42, 0.13), 1], [blob(0.15, 0.86, 0.1, 0.25, 0.1), 1]]);
+    return [broad, conif, palm, umb];
+  }
+
+  function init(three, scene, fogU) {
+    THREE = three; group = new THREE.Group(); scene.add(group);
+    geos = makeGeos();
+    mat = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, side: THREE.DoubleSide,
+      uniforms: { fogColor: fogU.fogColor, hazeColor: fogU.hazeColor, fogDensity: fogU.fogDensity, camW: fogU.camW, sunDir: { value: new THREE.Vector3(0.45, 0.8, 0.35).normalize() } } });
+  }
+  function tileXY(X, Y) { const [mx, my] = W.toMerc(X, Y), t = W.tsz(Z); return [Math.floor((mx + W.HALF) / t), Math.floor((W.HALF - my) / t)]; }
+  let cv = null, cx = null;
+  function request(x, y) {
+    const k = x + '/' + y;
+    let t = tiles.get(k);
+    if (t) { t.used = performance.now(); return t; }
+    t = { k, x, y, state: 'loading', used: performance.now() };
+    tiles.set(k, t);
+    fetch(W.SRC.photo(Z, x, y)).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? createImageBitmap(b) : null)).then((bm) => {
+      if (!bm) { t.state = 'data'; t.px = null; return; }
+      if (!cv) { cv = document.createElement('canvas'); cv.width = cv.height = 256; cx = cv.getContext('2d', { willReadFrequently: true }); }
+      cx.clearRect(0, 0, 256, 256); cx.drawImage(bm, 0, 0, 256, 256);
+      t.px = cx.getImageData(0, 0, 256, 256).data; t.state = 'data';
+      if (bm.close) bm.close();
+    }).catch(() => { t.state = 'data'; t.px = null; });
+    return t;
+  }
+  // per-pixel "clearly green" mask (green above both red and blue by ch), as an integral image so
+  // the share of green pixels around a point is cheap; shadows and asphalt are dark but grey
+  function greenSum(d, ch) {
+    const S = new Int32Array(257 * 257);
+    for (let y = 0; y < 256; y++) {
+      let row = 0;
+      for (let x = 0; x < 256; x++) {
+        const o = (y * 256 + x) * 4, R = d[o], G = d[o + 1], B = d[o + 2], L = 0.3 * R + 0.59 * G + 0.11 * B;
+        row += G - (R > B ? R : B) >= ch && L <= 120 && L >= 12 ? 1 : 0;
+        S[(y + 1) * 257 + x + 1] = S[y * 257 + x + 1] + row;
+      }
+    }
+    return S;
+  }
+  // is (u, v) tree canopy? mostly green around it, green itself, textured (lawns are smooth). -> [r, g, b] or null
+  function canopy(d, S, u, v) {
+    const x0 = Math.max(0, u - 3), x1 = Math.min(256, u + 4), y0 = Math.max(0, v - 3), y1 = Math.min(256, v + 4);
+    const fr = (S[y1 * 257 + x1] - S[y0 * 257 + x1] - S[y1 * 257 + x0] + S[y0 * 257 + x0]) / ((x1 - x0) * (y1 - y0));
+    if (fr < 0.55 || S[(v + 1) * 257 + u + 1] - S[v * 257 + u + 1] - S[(v + 1) * 257 + u] + S[v * 257 + u] < 1) return null;
+    let r = 0, g = 0, b = 0, l2 = 0, n = 0;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const x = Math.min(255, Math.max(0, u + i)), y = Math.min(255, Math.max(0, v + j)), o = (y * 256 + x) * 4;
+      const R = d[o], G = d[o + 1], B = d[o + 2], L = 0.3 * R + 0.59 * G + 0.11 * B;
+      r += R; g += G; b += B; l2 += L * L; n++;
+    }
+    r /= n; g /= n; b /= n;
+    const L = 0.3 * r + 0.59 * g + 0.11 * b, sd = Math.sqrt(Math.max(0, l2 / n - L * L));
+    if (L > 110 || sd < 6) return null;
+    return [r / 255, g / 255, b / 255];
+  }
+  function build(t) {
+    const ST = STYLE.cur, ts = W.tsz(Z);
+    const ll = (px, py) => W.fromLatLon(W.myToLat(W.HALF - (t.y + py / 256) * ts), W.mxToLon(-W.HALF + (t.x + px / 256) * ts));
+    const A = ll(0, 0), Bx = ll(256, 0), C = ll(0, 256);         // NW corner, east and south edges
+    const lists = [[], [], [], []];
+    const d = t.px, S = d ? greenSum(d, W.region === 'jp' ? 5 : 8) : null;
+    if (d) for (let v = 0; v < 256; v += STEP) for (let u = 0; u < 256; u += STEP) {
+      const hu = hash(t.x * 256 + u, t.y * 256 + v), hv = hash(t.y * 256 + v + 0.5, t.x * 256 + u + 0.3);
+      const pu = Math.floor(u + hu * STEP), pv = Math.floor(v + hv * STEP);
+      const c = canopy(d, S, pu, pv);
+      if (!c) continue;
+      const fx = pu / 256, fy = pv / 256;
+      const X = A[0] + (Bx[0] - A[0]) * fx + (C[0] - A[0]) * fy, Y = A[1] + (Bx[1] - A[1]) * fx + (C[1] - A[1]) * fy;
+      const rd = ROADS.at(X, Y); if (rd.d !== undefined && rd.blend > 0 && rd.d < 3) continue;
+      if (BLDG.inside(X, Y)) continue;
+      const g = W.ground(X, Y); if (!(g.h > -50)) continue;
+      // species: conifers up high, palms / umbrella pines by climate
+      const s = hash(X * 0.71, Y * 0.37), conP = g.h > 1300 ? 0.9 : g.h > 800 ? Math.max(ST.conifer, 0.6) : ST.conifer;
+      const type = s < ST.palm ? 2 : s < ST.palm + ST.umbrella ? 3 : s < ST.palm + ST.umbrella + conP * (1 - ST.palm - ST.umbrella) ? 1 : 0;
+      if (g.h > 2300 && type !== 1) continue;                    // above the tree line only a few conifers
+      if (g.h > 2300 && s > 0.3) continue;
+      const k = hash(Y * 0.53, X * 0.29);
+      const H = type === 1 ? 9 + k * 13 : type === 2 ? 7 + k * 7 : type === 3 ? 9 + k * 5 : 6 + k * 7;
+      const Wd = type === 2 ? H * 0.9 : type === 3 ? H * 0.8 : type === 1 ? H * 0.6 : H * 0.8;
+      // the photo is seen from above, in shade: lift it a little and lean it green
+      const col = [Math.min(1, c[0] * 1.25), Math.min(1, c[1] * 1.3 + 0.02), Math.min(1, c[2] * 1.1)];
+      lists[type].push(X, Y, g.h - 0.3, H, Wd, s * 6.283, col[0], col[1], col[2]);
+    }
+    t.X0 = A[0]; t.Y0 = A[1]; t.meshes = []; let cnt = 0;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3(), cl = new THREE.Color();
+    for (let ty = 0; ty < 4; ty++) {
+      const L = lists[ty], n = L.length / 9;
+      if (!n) continue;
+      const im = new THREE.InstancedMesh(geos[ty], mat, n);
+      for (let i = 0; i < n; i++) {
+        const o = i * 9;
+        p.set(L[o] - t.X0, L[o + 2], -(L[o + 1] - t.Y0)); e.set(0, L[o + 5], 0); q.setFromEuler(e); sc.set(L[o + 4], L[o + 3], L[o + 4]);
+        m4.compose(p, q, sc); im.setMatrixAt(i, m4); cl.setRGB(L[o + 6], L[o + 7], L[o + 8]); im.setColorAt(i, cl);
+      }
+      im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.matrixAutoUpdate = false; im.frustumCulled = false;
+      t.meshes.push(im); group.add(im); cnt += n;
+    }
+    t.n = cnt; stats.count += cnt; t.px = null; place(t); t.state = 'ready';
+  }
+  function place(t) { if (t.meshes) for (const m of t.meshes) { m.position.set(t.X0 - W.origin.X, 0, -(t.Y0 - W.origin.Y)); m.updateMatrix(); } }
+  function setRenderOrigin() { for (const t of tiles.values()) place(t); }
+  function drop(t) {
+    if (t.meshes) for (const m of t.meshes) { group.remove(m); m.dispose && m.dispose(); }
+    if (t.n) stats.count -= t.n;
+    tiles.delete(t.k);
+  }
+  let enabled = true;
+  function update(X, Y, R) {
+    if (!enabled) return;
+    const [tx, ty] = tileXY(X, Y), n = Math.ceil(R / (W.tsz(Z) * 0.8));
+    let built = 0;
+    const order = [];
+    for (let dx = -n; dx <= n; dx++) for (let dy = -n; dy <= n; dy++) order.push([dx, dy]);
+    order.sort((a, b) => a[0] * a[0] + a[1] * a[1] - b[0] * b[0] - b[1] * b[1]);
+    for (const [dx, dy] of order) {
+      const t = request(tx + dx, ty + dy);
+      if (t.state === 'data' && built < 1) {
+        const ts = W.tsz(Z), mx = -W.HALF + (t.x + 0.5) * ts, my = W.HALF - (t.y + 0.5) * ts;
+        const [cX, cY] = W.fromLatLon(W.myToLat(my), W.mxToLon(mx));
+        // ground and roads under the tile must be in first
+        if (W.needGround(cX, cY, ts * 0.42, Math.hypot(dx, dy) * 2 - 15) && ROADS.readyAt(cX, cY)) { build(t); built++; }
+      }
+    }
+    const now = performance.now();
+    for (const t of [...tiles.values()]) if (now - t.used > 20000 && t.state !== 'loading') drop(t);
+    stats.tiles = tiles.size;
+  }
+  function clear() { for (const t of [...tiles.values()]) drop(t); }
+  return { init, update, setRenderOrigin, clear, stats, set enabled(v) { enabled = v; if (group) group.visible = v; }, get enabled() { return enabled; } };
+})();
+if (typeof module !== 'undefined') module.exports = TREES;
 
 </script>
 <script>
@@ -4550,6 +4968,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
   W.init(THREE, scene);
   ROADS.init(THREE, scene, W.fogU);
   BLDG.init(THREE, scene, W.fogU);
+  TREES.init(THREE, scene, W.fogU);
   W.heightHook = ROADS.meshHeight;
   W.aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
@@ -4836,7 +5255,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
       : '航空写真・地図: Esri, Maxar, Earthstar Geographics · 標高: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> · 道路・建物: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> / OpenFreeMap';
   }
   function startAt(lat, lon, hdg, kind) {
-    W.setOrigin(lat, lon); setCredit(); ROADS.clear(); BLDG.clear(); W.clear(); W.setRenderOrigin(0, 0);
+    W.setOrigin(lat, lon); setCredit(); ROADS.clear(); BLDG.clear(); TREES.clear(); W.clear(); W.setRenderOrigin(0, 0);
     spawnWait = { X: 0, Y: 0, hdg: hdg || 0, kind };
     loading = 1;
   }
@@ -4850,7 +5269,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     }
   }
   function placeCar(X, Y, yaw) {
-    mode = 'car'; jetModel.root.visible = false; carRoot.visible = true; ROADS.enabled = true; BLDG.enabled = true;
+    mode = 'car'; jetModel.root.visible = false; carRoot.visible = true; ROADS.enabled = true; BLDG.enabled = true; TREES.enabled = true;
     car.reset(X, Y, yaw); input.steer = 0; car.setGearImmediate(1);
     lastSafe = { X, Y, yaw };
     layoutTouch(); $('bSwap').textContent = '✈ 飛行機に乗る';
@@ -4860,7 +5279,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     const alt = keepAlt ? Math.max(gh + 300, -jet.pos[2]) : gh + 450;
     jet.reset({ n: Y, e: X, alt, hdg: hdgDeg, V: 150, gearDown: false, fuel: F.JETS.f16.fuelMax * 0.8 });
     lever = 0.62; abArmed = false; sbOn = false; parkBrake = false; ctl.pitch = ctl.roll = ctl.yaw = 0;
-    mode = 'jet'; jetModel.root.visible = true; carRoot.visible = false; ROADS.enabled = false; BLDG.enabled = false;
+    mode = 'jet'; jetModel.root.visible = true; carRoot.visible = false; ROADS.enabled = false; BLDG.enabled = false; TREES.enabled = false;
     layoutTouch(); $('bSwap').textContent = '🚗 車に乗る';
   }
   function swapVehicle() {
@@ -5253,7 +5672,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     let [px, py] = playerXY();
     if (spawnWait) { px = spawnWait.X; py = spawnWait.Y; }
     // keep the render origin near the player (float precision)
-    if (Math.hypot(px - W.origin.X, py - W.origin.Y) > 3000) { W.setRenderOrigin(Math.round(px), Math.round(py)); ROADS.setRenderOrigin(); BLDG.setRenderOrigin(); }
+    if (Math.hypot(px - W.origin.X, py - W.origin.Y) > 3000) { W.setRenderOrigin(Math.round(px), Math.round(py)); ROADS.setRenderOrigin(); BLDG.setRenderOrigin(); TREES.setRenderOrigin(); }
     if (spawnWait) {
       let ok = W.needGround(spawnWait.X, spawnWait.Y, 60, -100);
       if (spawnWait.kind === 'car') {
@@ -5271,6 +5690,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
         const v = car.speed, la = clamp(v * 3, 30, 300);
         ROADS.update(car.X, car.Y, 900);
         BLDG.update(car.X, car.Y, 650);
+        TREES.update(car.X, car.Y, touchUI ? 320 : 480);
         const ax = car.X + Math.cos(car.yaw) * la, ay = car.Y + Math.sin(car.yaw) * la;
         const ok = W.needGround(car.X, car.Y, 40, -50) && W.needGround(ax, ay, 60, -40) && ROADS.readyAt(car.X, car.Y) && ROADS.readyAt(ax, ay);
         loading = ok ? 0 : loading + dt;
@@ -5315,7 +5735,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     if (Math.floor(now / 150) !== Math.floor((now - dt * 1000) / 150)) drawMini();
   }
   // debug / tests
-  window.DKM = { W, ROADS, BLDG, camera, carRoot, scene, get car() { return car; }, jet, get mode() { return mode; }, startAt, warpTo, swapVehicle, keys, setCar, input };
+  window.DKM = { W, ROADS, BLDG, TREES, STYLE, camera, carRoot, scene, get car() { return car; }, jet, get mode() { return mode; }, startAt, warpTo, swapVehicle, keys, setCar, input };
   requestAnimationFrame(frame);
   if (Q.get('autostart')) $('go').onclick();
 })();
