@@ -5276,6 +5276,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
         syncCar();
       } else {
         W.needGround(jet.pos[1], jet.pos[0], 60, -30);
+        loading = 0;   // the jet never waits for the map (and a wait left over from the car must not stick)
         jetInput(dt);
         acc += dt; let n = 0; const x0 = jet.pos[0], y0 = jet.pos[1];
         while (acc >= 0.002 && n < 60) { jet.step(0.002, ctl); acc -= 0.002; n++; }
