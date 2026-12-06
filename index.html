@@ -1,4 +1,4 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"></head><body><title>どこまでも日本</title>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"></head><body><title>どこまでも世界</title>
 <style>
 :root { --bg: #0d1117; --fg: #eef2f6; --dim: #9aa6b2; --acc: #ffb648; --panel: rgba(12,16,22,.78); }
 * { box-sizing: border-box; }
@@ -55,8 +55,8 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 
 <div id="menu">
   <div class="card">
-    <h1>どこまでも日本</h1>
-    <p>国土地理院の標高と航空写真を、走っている場所のまわりだけその場で読み込みます。地図の端はありません。車でも飛行機でも、日本じゅうどこへでも。日本の外（アルプスなど）は、世界の標高・航空写真と OpenStreetMap の道路で走れます。</p>
+    <h1>どこまでも世界</h1>
+    <p>標高と航空写真を、走っている場所のまわりだけその場で読み込みます。地図の端はありません。車でも飛行機でも、世界じゅうどこへでも。日本は国土地理院、日本の外は世界の標高・航空写真と OpenStreetMap の道路で走ります。</p>
     <h2>スタート地点</h2>
     <div class="chips" id="places"></div>
     <h2>乗りもの</h2>
@@ -3278,17 +3278,37 @@ const WORLD = (() => {
     if (window.createImageBitmap) return createImageBitmap(blob);
     return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(blob); });
   }
+  // separable square filter over a 256x256 tile (edges clamped, NaN = sea left alone): min / max / box mean
+  const fb = new Float32Array(256);
+  function filt(h, r, op) {
+    for (let pass = 0; pass < 2; pass++) {
+      for (let a = 0; a < 256; a++) {
+        const at = (b) => (pass ? b * 256 + a : a * 256 + b);
+        for (let b = 0; b < 256; b++) {
+          let acc = op === Math.min ? Infinity : op === Math.max ? -Infinity : 0, n = 0;
+          for (let k = Math.max(0, b - r), e = Math.min(255, b + r); k <= e; k++) { const v = h[at(k)]; if (v !== v) continue; if (op) acc = op(acc, v); else acc += v; n++; }
+          fb[b] = n ? (op ? acc : acc / n) : NaN;
+        }
+        for (let b = 0; b < 256; b++) if (h[at(b)] === h[at(b)]) h[at(b)] = fb[b];
+      }
+    }
+  }
   function decode(blob, kind) {
     return bitmap(blob).then((bm) => {
-      if (kind !== 'dem' && kind !== 'demT') return bm;
+      if (kind !== 'dem' && kind.slice(0, 4) !== 'demT') return bm;
       if (!cvs) { cvs = document.createElement('canvas'); cvs.width = cvs.height = 256; cx = cvs.getContext('2d', { willReadFrequently: true }); }
       cx.clearRect(0, 0, 256, 256); cx.drawImage(bm, 0, 0);
       if (bm.close) bm.close();
       const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
       // GSI PNG elevation: x = R*65536 + G*256 + B; x < 2^23 -> x*0.01 m, 2^23 = no data, else (x-2^24)*0.01
       // terrarium (AWS): h = R*256 + G + B/256 - 32768; at or below sea level counts as sea (no data)
-      if (kind === 'demT') {
+      if (kind.slice(0, 4) === 'demT') {
         for (let i = 0, p = 0; i < 65536; i++, p += 4) { const v = d[p] * 256 + d[p + 1] + d[p + 2] / 256 - 32768; h[i] = d[p + 3] === 0 || v <= 0 ? NaN : v; }
+        // the worldwide DEM is a surface model in many places (SRTM-based): city blocks and woods show
+        // up as 5-15 m lumps between the streets. An opening (min then max, about 60 m) removes those
+        // lumps but keeps slopes and valleys; a light blur takes off the blockiness.
+        const z = +kind.slice(4), r = z >= 15 ? 16 : z === 14 ? 8 : z === 13 ? 4 : z === 12 ? 2 : 0;
+        if (r) { filt(h, r, Math.min); filt(h, r, Math.max); const rb = Math.max(1, r >> 1); filt(h, rb, null); filt(h, rb, null); }
         return h;
       }
       for (let i = 0, p = 0; i < 65536; i++, p += 4) {
@@ -3307,7 +3327,7 @@ const WORLD = (() => {
   function requestDem(L, z, x, y, prio) {
     const k = demKey(L, z, x, y);
     if (dem.has(k)) { demUse.set(k, frameNo); return true; }
-    want(k, (L === 'a' ? SRC.dem5a : SRC.dem)(z, x, y), region === 'jp' ? 'dem' : 'demT', prio, (v) => { if (v !== undefined) { dem.set(k, v); demUse.set(k, frameNo); } else failed.set(k, performance.now()); });
+    want(k, (L === 'a' ? SRC.dem5a : SRC.dem)(z, x, y), region === 'jp' ? 'dem' : 'demT' + z, prio, (v) => { if (v !== undefined) { dem.set(k, v); demUse.set(k, frameNo); } else failed.set(k, performance.now()); });
     return false;
   }
   const failed = new Map();   // key -> time of a network failure (retry after a while)
@@ -3740,7 +3760,19 @@ const WORLD = (() => {
     return drawn.map((n) => { const N = Math.round(Math.sqrt(n.H.length)) - 1, c = n.H[(N >> 1) * (N + 1) + (N >> 1)], g = ground(n.X0 + n.S / 2, n.Y0 + n.S / 2);
       return { k: n.k, z: n.z, hmin: n.hmin | 0, hmax: n.hmax | 0, c: c | 0, g: g.h | 0, q: g.q, X0: n.X0 | 0, Y0: n.Y0 | 0, S: n.S | 0 }; });
   }
+  // height of the drawn terrain mesh at a point (debug / tests)
+  function meshAt(X, Y) {
+    const n = drawn.find((d) => X >= d.X0 && X < d.X0 + d.S && Y >= d.Y0 && Y < d.Y0 + d.S);
+    if (!n || !n.H) return null;
+    const N = Math.round(Math.sqrt(n.H.length)) - 1, fx = (X - n.X0) / n.S * N, fy = (Y - n.Y0) / n.S * N;
+    const i = Math.min(N - 1, fx | 0), j = Math.min(N - 1, fy | 0), tx = fx - i, ty = fy - j, H = n.H, w = N + 1;
+    // same triangle split as the mesh (a, b, d / a, d, c)
+    const a = H[j * w + i], b = H[j * w + i + 1], c = H[(j + 1) * w + i], d = H[(j + 1) * w + i + 1];
+    const h = tx >= ty ? a + (b - a) * tx + (d - b) * ty : a + (c - a) * ty + (d - c) * tx;
+    return { h, z: n.z };
+  }
   return {
+    meshAt,
     debugAt, debugNodes,
     setOrigin, fromLatLon, toLatLon, toMerc, tsz, lonToMx, latToMy, mxToLon, myToLat, HALF, RE,
     inJapan, get region() { return region; },
@@ -3919,8 +3951,15 @@ const ROADS = (() => {
         for (let i = 0; i < N; i++) { const d0 = i * 4, d1 = (N - 1 - i) * 4, w0 = Math.max(0, 1 - d0 / Math.min(40, len)), w1 = Math.max(0, 1 - d1 / Math.min(40, len)); sm[i] += e0 * w0 * w0 * (3 - 2 * w0) + e1 * w1 * w1 * (3 - 2 * w1); }
         h = sm;
       }
+      // tunnels: only the open approaches are laid out. Where the ground is well above the tunnel line
+      // (inside the mountain, or under a city street) there is no road at the surface: no ribbon, no
+      // physics and no trench cut into the terrain above it; and a straight tunnel line that would float
+      // above lower ground between its ends is dropped too. (OSM marks many city underpasses as tunnels.)
+      const cov = new Uint8Array(N);
+      if (tunnel) for (let i = 0; i < N; i++) { const d = W.ground(pts[i][0], pts[i][1]).h - h[i]; cov[i] = d > 2.5 || d < -1 ? 1 : 0; }
       // physics segments + spatial index
       for (let i = 0; i < N - 1; i++) {
+        if (cov[i] || cov[i + 1]) continue;
         const sg = { ax: pts[i][0], ay: pts[i][1], bx: pts[i + 1][0], by: pts[i + 1][1], ha: h[i], hb: h[i + 1], w, bridge, tunnel };
         segs.push(sg);
         const r = w / 2 + BLEND;
@@ -3944,7 +3983,7 @@ const ROADS = (() => {
           pos.push(pts[i][0] + nx * hw * sd, h[i] + 0.06, pts[i][1] + ny * hw * sd);   // world X, h, Y (made local below)
           uv.push(sd * (hw / (w / 2)), along); aw.push(w); ak.push(bridge ? 2 : tunnel ? 3 : 1); al.push(lenAttr);
         }
-        if (i < N - 1) { const v = base + i * 2; idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3); }
+        if (i < N - 1 && !cov[i] && !cov[i + 1]) { const v = base + i * 2; idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3); }
       }
     }
     t.segs = segs; t.segSet = new Set(segs); t.cells = cells;
@@ -4207,6 +4246,8 @@ const OMT = (() => {
         if (f.type !== 2) continue;
         const p = f.props || {};
         let w = WIDTH[p.class]; if (!w) continue;
+        // underground service roads / car-park ramps: nothing to drive at the surface
+        if (p.brunnel === 'tunnel' && (p.class === 'service' || p.class === 'track')) continue;
         if (p.ramp) w = Math.min(w, 6);
         const ext = f.extent || 4096, q = ext / 4;
         const state = p.brunnel === 'bridge' ? '橋' : p.brunnel === 'tunnel' ? 'トンネル' : '';
@@ -4443,7 +4484,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
 
 </script>
 <script>
-// どこまでも日本: drive (GR Yaris / Raptor physics from the car sim) or fly (F-16 from the fighter sim)
+// どこまでも世界 (旧 どこまでも日本): drive (GR Yaris / Raptor physics from the car sim) or fly (F-16 from the fighter sim)
 // over real terrain streamed from GSI tiles around you (world.js). No map edge, warp anywhere in Japan.
 (function () {
   'use strict';
@@ -5005,6 +5046,12 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     drawMap(mctx, 340, 340, lat, lon, z, -(Math.PI / 2 - hd));
     mctx.save(); mctx.translate(170, 170); mctx.fillStyle = '#ff5a1f'; mctx.strokeStyle = '#fff'; mctx.lineWidth = 3;
     mctx.beginPath(); mctx.moveTo(0, -16); mctx.lineTo(11, 12); mctx.lineTo(0, 6); mctx.lineTo(-11, 12); mctx.closePath(); mctx.stroke(); mctx.fill(); mctx.restore();
+    // north marker on the rim of the (heading-up) minimap
+    const rot = -(Math.PI / 2 - hd), nx = 170 + Math.sin(rot) * 142, ny = 170 - Math.cos(rot) * 142;
+    mctx.save(); mctx.fillStyle = '#d7263d'; mctx.strokeStyle = '#fff'; mctx.lineWidth = 3;
+    mctx.beginPath(); mctx.arc(nx, ny, 19, 0, Math.PI * 2); mctx.fill(); mctx.stroke();
+    mctx.fillStyle = '#fff'; mctx.font = 'bold 24px system-ui, sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle'; mctx.fillText('N', nx, ny + 1);
+    mctx.restore();
   }
   const playerXY = () => (mode === 'car' ? [car.X, car.Y] : [jet.pos[1], jet.pos[0]]);
   const playerLatLon = () => { const [X, Y] = playerXY(); return W.toLatLon(X, Y); };
@@ -5067,7 +5114,7 @@ if (typeof module !== 'undefined') module.exports = BLDG;
     if (st.ok === 0 && st.fail > 6) {
       netOK = false;
       $('load').hidden = false;
-      $('load').innerHTML = 'このページからは地図サーバーに接続できませんでした。<small>claude.ai のページ内では外部の地図を読めない場合があります。デスクトップのファイル版（どこまでも日本.html）か、ふつうのブラウザで開いてください。</small>';
+      $('load').innerHTML = 'このページからは地図サーバーに接続できませんでした。<small>claude.ai のページ内では外部の地図を読めない場合があります。ふつうのブラウザで https://texis324.github.io/wherever-japan/ を開いてください。</small>';
     }
   }
 
